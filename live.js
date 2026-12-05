@@ -6,6 +6,7 @@
 (() => {
   "use strict";
 
+  const PW = "2404";
   const KARAWANG = { lat: -6.30525, lon: 107.3197, city: "Karawang" };
   const DEFAULT_UTC_OFFSET = 7 * 3600; // WIB (UTC+7)
   const WEATHER_REFRESH_MS = 10 * 60 * 1000;
@@ -66,6 +67,20 @@
   const interactHintEl = document.getElementById("interactHint");
   const liveAnnouncer = document.getElementById("liveAnnouncer");
 
+  const pinGate = document.getElementById("pinGate");
+  const pinCard = document.getElementById("pinCard");
+  const pinContainer = document.getElementById("pinContainer");
+  const pinBoxes = Array.from(document.querySelectorAll(".pin-box"));
+  const pinError = document.getElementById("pinError");
+  const pinLocEl = document.getElementById("pinLoc");
+  const pinClockEl = document.getElementById("pinClock");
+  const pinTzEl = document.getElementById("pinTz");
+  const lockedSections = [
+    document.querySelector(".top-bar"),
+    document.querySelector(".hero-readout"),
+    document.querySelector(".control-dock"),
+  ];
+
   const soundToggleBtn = document.getElementById("soundToggleBtn");
   const zenToggleBtn = document.getElementById("zenToggleBtn");
   const lanternBtn = document.getElementById("lanternBtn");
@@ -112,6 +127,7 @@
   let hintHidden = false;
   let interactionCount = 0;
   let isZen = false;
+  let locked = Boolean(pinGate);
 
   // Dimensi viewport dalam CSS px
   let viewW = window.innerWidth;
@@ -468,6 +484,11 @@
       liveClockEl.dateTime = clockStr;
       tzBadgeEl.textContent = env.tzLabel;
       simTimeLabel.textContent = clockStr;
+      if (pinClockEl) {
+        pinClockEl.textContent = clockStr;
+        pinClockEl.dateTime = clockStr;
+      }
+      if (pinTzEl) pinTzEl.textContent = env.tzLabel;
 
       const isSim = !env.isLiveTime || env.weatherPreset !== "live" || env.windOverride !== null;
       modeLabel.textContent = isSim ? "SIMULASI" : "LIVE";
@@ -482,7 +503,9 @@
       }
       windLabel.textContent = describeWind(s.windLevel);
 
-      weatherLocEl.textContent = env.offline ? `${KARAWANG.city} · Lokal` : KARAWANG.city;
+      const locText = env.offline ? `${KARAWANG.city} · Lokal` : KARAWANG.city;
+      weatherLocEl.textContent = locText;
+      if (pinLocEl) pinLocEl.textContent = locText;
       weatherTempEl.textContent = typeof s.tempC === "number" ? `${Math.round(s.tempC)}°C` : "--°C";
 
       let condText = "Langit Lokal";
@@ -765,7 +788,7 @@
     if (sparks.length > 260) sparks.splice(0, sparks.length - 260);
   }
 
-  function releaseLantern(startX, startY, withSound = true) {
+  function releaseLantern(startX, startY, withSound = true, countInteraction = true) {
     if (lanterns.length >= 24) lanterns.shift();
     const x =
       typeof startX === "number"
@@ -787,7 +810,7 @@
     });
     spawnSparkBurst(x, y, 10, "#ffcf7d");
     if (withSound) playLanternTone();
-    recordInteraction();
+    if (countInteraction) recordInteraction();
     if (reducedMotion) renderFrame(0);
   }
 
@@ -1852,6 +1875,7 @@
   }
 
   canvas.addEventListener("pointerdown", (e) => {
+    if (locked) return;
     const x = e.clientX;
     const y = e.clientY;
     pointer.x = x;
@@ -2032,6 +2056,7 @@
   });
 
   document.addEventListener("keydown", (e) => {
+    if (locked) return;
     if (e.target instanceof Element && e.target.matches("input, textarea, select")) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
@@ -2068,6 +2093,104 @@
     }
   });
 
+  /* ---------------- Gerbang PIN ---------------- */
+
+  function hidePinError() {
+    if (pinError) pinError.classList.remove("show");
+  }
+
+  function shakePinCard() {
+    if (!pinCard) return;
+    pinCard.classList.remove("shake");
+    void pinCard.offsetWidth;
+    pinCard.classList.add("shake");
+    setTimeout(() => pinCard.classList.remove("shake"), 460);
+  }
+
+  function resetPin() {
+    pinBoxes.forEach((b) => (b.value = ""));
+    const first = pinBoxes[0];
+    if (first && locked) first.focus();
+  }
+
+  function unlockGate() {
+    hidePinError();
+    locked = false;
+    document.body.classList.remove("is-locked");
+    lockedSections.forEach((el) => {
+      if (el) el.removeAttribute("inert");
+    });
+
+    if (pinGate) {
+      pinGate.classList.add("is-leaving");
+      if (reducedMotion) {
+        pinGate.hidden = true;
+      } else {
+        setTimeout(() => {
+          pinGate.hidden = true;
+        }, 420);
+      }
+    }
+
+    releaseLantern(viewW * 0.5, waterY - 24, false, false);
+    announce("Akses terbuka. Selamat datang di Langit Karawang.");
+  }
+
+  function cekPassword() {
+    if (!locked || pinBoxes.length === 0) return;
+    const pinMasuk = pinBoxes.map((b) => b.value).join("");
+    if (pinMasuk.length !== 4) return;
+
+    if (pinMasuk === PW) {
+      unlockGate();
+    } else {
+      if (pinError) pinError.classList.add("show");
+      shakePinCard();
+      setTimeout(resetPin, 430);
+    }
+  }
+
+  if (pinContainer) {
+    pinContainer.addEventListener("input", (e) => {
+      const input = e.target.closest(".pin-box");
+      if (!input) return;
+
+      hidePinError();
+      const digits = input.value.replace(/[^0-9]/g, "");
+      const index = pinBoxes.indexOf(input);
+
+      if (digits.length > 1) {
+        // Tempel 4 digit sekaligus
+        for (let i = 0; i < digits.length && index + i < pinBoxes.length; i++) {
+          pinBoxes[index + i].value = digits[i];
+        }
+        const last = Math.min(index + digits.length, pinBoxes.length - 1);
+        pinBoxes[last].focus();
+        if (pinBoxes.every((b) => b.value)) cekPassword();
+        return;
+      }
+
+      input.value = digits;
+      if (digits !== "" && index < pinBoxes.length - 1) {
+        pinBoxes[index + 1].focus();
+      }
+      if (pinBoxes.every((b) => b.value)) cekPassword();
+    });
+
+    pinContainer.addEventListener("keydown", (e) => {
+      const input = e.target.closest(".pin-box");
+      if (!input) return;
+      const index = pinBoxes.indexOf(input);
+
+      if (e.key === "Backspace" && input.value === "" && index > 0) {
+        pinBoxes[index - 1].focus();
+      }
+      if (e.key === "Enter") {
+        cekPassword();
+      }
+    });
+  }
+
   /* ---------------- Siklus Hidup Halaman ---------------- */
 
   window.addEventListener("resize", () => {
@@ -2101,6 +2224,10 @@
   syncEnvironmentUI();
   preloadCatBytes();
   syncAnimationLoop();
+
+  setTimeout(() => {
+    if (locked && pinBoxes[0]) pinBoxes[0].focus();
+  }, 120);
 
   refreshKarawangWeather().catch(() => {
     env.offline = true;

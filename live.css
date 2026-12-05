@@ -547,6 +547,217 @@ body.is-day .hero-hint {
   background: var(--gold-bright);
 }
 
+/* ---------------- Gerbang PIN ---------------- */
+
+body.is-locked .top-bar,
+body.is-locked .hero-readout,
+body.is-locked .control-dock {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.top-bar,
+.hero-readout,
+.control-dock {
+  transition: opacity 0.45s ease, transform 0.35s ease, visibility 0.45s ease;
+}
+
+.pin-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding:
+    max(20px, env(safe-area-inset-top, 0px))
+    max(16px, env(safe-area-inset-right, 0px))
+    max(20px, env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px));
+  background: rgba(6, 14, 18, 0.34);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: auto;
+  transition: opacity 0.42s ease, visibility 0.42s ease;
+}
+
+.pin-gate.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pin-gate[hidden] {
+  display: none;
+}
+
+.pin-card {
+  width: 100%;
+  max-width: 390px;
+  padding: clamp(26px, 5vw, 36px) clamp(20px, 5vw, 30px) clamp(22px, 4vw, 28px);
+  border-radius: 22px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 28px 64px -22px rgba(0, 0, 0, 0.8);
+  text-align: center;
+  animation: pinCardIn 0.4s cubic-bezier(0.2, 0.8, 0.25, 1);
+}
+
+@keyframes pinCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.pin-card.shake {
+  animation: pinShake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+@keyframes pinShake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-8px);
+  }
+  40% {
+    transform: translateX(7px);
+  }
+  60% {
+    transform: translateX(-5px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.pin-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: var(--ivory-muted);
+}
+
+.pin-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: clamp(1.75rem, 4.5vw, 2.25rem);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.015em;
+  color: var(--ivory);
+}
+
+.pin-subtitle {
+  margin: 10px 0 0;
+  font-size: 0.84rem;
+  line-height: 1.6;
+  color: var(--ivory-soft);
+}
+
+.pin-subtitle strong {
+  font-weight: 600;
+  color: var(--ivory);
+}
+
+.pin-example {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  color: var(--ivory-muted);
+}
+
+.pin-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.pin-box {
+  width: 48px;
+  height: 58px;
+  padding: 0;
+  border: 1px solid var(--glass-border);
+  border-bottom: 2px solid rgba(226, 194, 120, 0.45);
+  border-radius: 12px;
+  background: rgba(246, 239, 226, 0.06);
+  font-family: var(--serif);
+  font-size: 1.9rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ivory);
+  text-align: center;
+  caret-color: var(--gold-bright);
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.pin-box:focus {
+  outline: none;
+  border-color: var(--gold-bright);
+  border-bottom-color: var(--gold-bright);
+  background: rgba(246, 239, 226, 0.11);
+  box-shadow: 0 10px 24px -14px rgba(226, 194, 120, 0.65);
+}
+
+.pin-separator {
+  font-size: 1.2rem;
+  color: var(--ivory-muted);
+  user-select: none;
+}
+
+.pin-error {
+  margin: 0;
+  height: 0;
+  overflow: hidden;
+  opacity: 0;
+  font-size: 0.78rem;
+  color: #f0afa4;
+  transition: opacity 0.22s ease, height 0.22s ease, margin-top 0.22s ease;
+}
+
+.pin-error.show {
+  height: 1.5em;
+  opacity: 1;
+  margin-top: 10px;
+}
+
+.pin-skip-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(246, 239, 226, 0.12);
+}
+
+.pin-skip-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--ivory-muted);
+}
+
+.pin-skip-link {
+  min-block-size: max(40px, var(--target-size));
+  padding: 8px 18px;
+}
+
 /* ---------------- Mode Zen ---------------- */
 
 body.is-zen .brand-block,
@@ -636,6 +847,18 @@ body.is-zen #zenToggleBtn:focus-visible {
   }
 }
 
+@media (max-width: 420px) {
+  .pin-container {
+    gap: 8px;
+  }
+
+  .pin-box {
+    width: 44px;
+    height: 52px;
+    font-size: 1.7rem;
+  }
+}
+
 @media (max-width: 400px) {
   .hud-pill-text {
     display: none;
@@ -677,7 +900,12 @@ body.is-zen #zenToggleBtn:focus-visible {
   .dock-btn,
   .env-drawer,
   .preset-btn,
-  .mini-chip {
+  .mini-chip,
+  .top-bar,
+  .pin-gate,
+  .pin-card,
+  .pin-box,
+  .pin-error {
     transition: none;
     animation: none;
   }

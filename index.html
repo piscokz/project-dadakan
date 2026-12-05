@@ -17,7 +17,7 @@
       crossorigin="anonymous"
     />
     <link rel="prefetch" href="dashboard.html" as="document" />
-    <link rel="stylesheet" href="live.css?v=1" />
+    <link rel="stylesheet" href="live.css?v=2" />
     <script type="speculationrules">
       {
         "prefetch": [
@@ -36,7 +36,7 @@
     </script>
   </head>
 
-  <body class="is-night">
+  <body class="is-night is-locked">
     <canvas
       id="sceneCanvas"
       aria-label="Kanvas langit, air, hujan, lentera, dan kucing interaktif Karawang"
@@ -44,7 +44,7 @@
     <div id="grainOverlay" aria-hidden="true"></div>
 
     <div class="ui-layer">
-      <header class="top-bar">
+      <header class="top-bar" inert>
         <div class="brand-block">
           <h1 class="scene-brand">Langit Karawang</h1>
           <div class="status-line">
@@ -96,7 +96,7 @@
         </nav>
       </header>
 
-      <main class="hero-readout">
+      <main class="hero-readout" inert>
         <div class="clock-row">
           <time id="liveClock" class="hero-clock">--:--</time>
           <span id="tzBadge" class="hero-tz">WIB</span>
@@ -107,7 +107,7 @@
         </p>
       </main>
 
-      <section class="control-dock" aria-label="Kontrol suasana dan interaksi">
+      <section class="control-dock" aria-label="Kontrol suasana dan interaksi" inert>
         <div class="env-drawer" id="envDrawer" hidden>
           <div class="drawer-row">
             <div class="drawer-label-group">
@@ -201,10 +201,44 @@
         </div>
       </section>
 
+      <div id="pinGate" class="pin-gate" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+        <div class="pin-card" id="pinCard">
+          <div class="pin-meta">
+            <span id="pinLoc">Karawang</span>
+            <span class="status-sep" aria-hidden="true">&middot;</span>
+            <time id="pinClock">--:--</time>
+            <span id="pinTz">WIB</span>
+          </div>
+          <h2 id="pinTitle" class="pin-title">Siapa di sana?</h2>
+          <p class="pin-subtitle">
+            Masukkan <strong>tanggal</strong> dan <strong>bulan</strong> lahirmu.
+            <span class="pin-example">Contoh: 26 Desember = 2612</span>
+          </p>
+          <div class="pin-container" id="pinContainer">
+            <input type="tel" inputmode="numeric" autocomplete="off" class="pin-box" maxlength="1" aria-label="Digit pertama" />
+            <input type="tel" inputmode="numeric" autocomplete="off" class="pin-box" maxlength="1" aria-label="Digit kedua" />
+            <span class="pin-separator" aria-hidden="true">-</span>
+            <input type="tel" inputmode="numeric" autocomplete="off" class="pin-box" maxlength="1" aria-label="Digit ketiga" />
+            <input type="tel" inputmode="numeric" autocomplete="off" class="pin-box" maxlength="1" aria-label="Digit keempat" />
+          </div>
+          <p class="pin-error" id="pinError" role="alert">Belum tepat, coba ingat lagi.</p>
+          <div class="pin-skip-wrap">
+            <p class="pin-skip-hint">Atau langsung main tanpa PIN</p>
+            <a class="hud-pill hud-pill--link pin-skip-link" href="dashboard.html">
+              <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="7" width="18" height="11" rx="4" />
+                <path d="M8 10.5v4M6 12.5h4M15.5 11.5h.01M18 13.5h.01" />
+              </svg>
+              <span>Katalog Mini Game</span>
+            </a>
+          </div>
+        </div>
+      </div>
+
       <div id="liveAnnouncer" class="visually-hidden" aria-live="polite"></div>
     </div>
 
-    <script defer src="live.js?v=1"></script>
+    <script defer src="live.js?v=2"></script>
     <script defer src="sw-register.js?v=1"></script>
   </body>
 </html>
