@@ -2,7 +2,7 @@
    Service Worker — Precache aset inti agar interaksi bebas jeda
    ============================================================ */
 
-const CORE_VERSION = "v4";
+const CORE_VERSION = "v5";
 const CORE_CACHE = `dadakan-core-${CORE_VERSION}`;
 const FONT_CACHE = "dadakan-fonts-v1";
 const KEEP_CACHES = new Set([CORE_CACHE, FONT_CACHE]);
@@ -13,11 +13,10 @@ const CORE_ASSETS = [
   "./index.html",
   "./dashboard.html",
   "./nocturne-keys.html",
-  "./book.css?v=3",
-  "./book.js?v=4",
+  "./live.css?v=1",
+  "./live.js?v=1",
   "./dashboard.css?v=3",
   "./rhythm.js?v=4",
-  "./cake.svg",
   "./cat-1.mp3",
   "./cat-2.mp3",
   "./cat-3.mp3",
@@ -118,7 +117,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  // Biarkan request Range (mis. streaming bg.mp3 HTTP 206) dan non-GET langsung ke jaringan.
+  // Biarkan request Range (HTTP 206) dan non-GET langsung ke jaringan.
   if (request.method !== "GET" || request.headers.has("range")) return;
 
   const url = new URL(request.url);

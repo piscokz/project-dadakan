@@ -1,0 +1,2117 @@
+/* ============================================================
+   Langit Karawang — Live Ambience & Interactive Scene
+   Cuaca & Jam Waktu Nyata Karawang + Kanvas Interaktif + Web Audio
+   ============================================================ */
+
+(() => {
+  "use strict";
+
+  const KARAWANG = { lat: -6.30525, lon: 107.3197, city: "Karawang" };
+  const DEFAULT_UTC_OFFSET = 7 * 3600; // WIB (UTC+7)
+  const WEATHER_REFRESH_MS = 10 * 60 * 1000;
+  const CAT_SFX_PATHS = ["cat-1.mp3", "cat-2.mp3", "cat-3.mp3"];
+  const PENTATONIC_MIDI = [65, 67, 69, 72, 74, 77, 79, 81, 84, 86]; // F mayor pentatonik
+  const KEY_CHIME_MAP = {
+    a: 0,
+    s: 1,
+    d: 2,
+    f: 3,
+    g: 4,
+    h: 5,
+    j: 6,
+    k: 7,
+    "1": 0,
+    "2": 1,
+    "3": 2,
+    "4": 3,
+    "5": 4,
+    "6": 5,
+    "7": 6,
+    "8": 7,
+  };
+  const WEATHER_PRESETS = ["live", "clear", "drizzle", "rain", "storm"];
+
+  // Keyframe 24 jam: [hour, topHex, midHex, horizonHex, glowHex, glowAlpha, starAlpha, sunAlpha, moonAlpha, daylight]
+  const SKY_STOPS = [
+    [0.0, "#050914", "#0c1526", "#18263d", "#8ba8d9", 0.14, 0.96, 0.0, 0.96, 0.0],
+    [4.0, "#080f1e", "#142038", "#263552", "#9db4d8", 0.16, 0.86, 0.0, 0.88, 0.04],
+    [5.25, "#16243f", "#364769", "#7f6a79", "#e2ab8e", 0.28, 0.28, 0.16, 0.34, 0.26],
+    [6.25, "#264366", "#58779a", "#d69c77", "#ffd2a1", 0.42, 0.0, 0.74, 0.0, 0.64],
+    [7.75, "#31679c", "#669ac6", "#c4dced", "#fff0cf", 0.36, 0.0, 0.96, 0.0, 0.92],
+    [11.0, "#245f98", "#518cc2", "#b2d3e9", "#fff4d9", 0.34, 0.0, 1.0, 0.0, 1.0],
+    [14.5, "#29659d", "#5d95c5", "#c3dced", "#fff0cf", 0.35, 0.0, 0.98, 0.0, 1.0],
+    [16.75, "#2b527e", "#6882a3", "#d6bf9f", "#ffe0b2", 0.38, 0.0, 0.84, 0.0, 0.78],
+    [17.75, "#1d2e4d", "#4e5b7a", "#cf8e6a", "#f4a97d", 0.44, 0.08, 0.38, 0.16, 0.42],
+    [18.6, "#0d1629", "#21314d", "#56536a", "#9aa9cc", 0.22, 0.56, 0.0, 0.72, 0.1],
+    [19.8, "#060b16", "#101a2e", "#1d2b44", "#8ba8d9", 0.16, 0.9, 0.0, 0.94, 0.0],
+    [24.0, "#050914", "#0c1526", "#18263d", "#8ba8d9", 0.14, 0.96, 0.0, 0.96, 0.0],
+  ];
+
+  const OVERCAST_NIGHT = ["#06090f", "#111722", "#1c2533"];
+  const OVERCAST_TWILIGHT = ["#1f2633", "#3a4352", "#596270"];
+  const OVERCAST_DAY = ["#4b5a69", "#71818f", "#9aa8b4"];
+  const STORM_DARK_DAY = "#24303b";
+  const STORM_DARK_NIGHT = "#04060b";
+
+  // Referensi DOM
+  const canvas = document.getElementById("sceneCanvas");
+  const ctx = canvas.getContext("2d");
+  const metaThemeColor = document.getElementById("meta-theme-color");
+  const modeLabel = document.getElementById("modeLabel");
+  const weatherLocEl = document.getElementById("weatherLoc");
+  const weatherTempEl = document.getElementById("weatherTemp");
+  const liveClockEl = document.getElementById("liveClock");
+  const tzBadgeEl = document.getElementById("tzBadge");
+  const weatherLineEl = document.getElementById("weatherLine");
+  const interactHintEl = document.getElementById("interactHint");
+  const liveAnnouncer = document.getElementById("liveAnnouncer");
+
+  const soundToggleBtn = document.getElementById("soundToggleBtn");
+  const zenToggleBtn = document.getElementById("zenToggleBtn");
+  const lanternBtn = document.getElementById("lanternBtn");
+  const starBtn = document.getElementById("starBtn");
+  const catBtn = document.getElementById("catBtn");
+  const drawerToggleBtn = document.getElementById("drawerToggleBtn");
+  const envDrawer = document.getElementById("envDrawer");
+  const liveResetBtn = document.getElementById("liveResetBtn");
+  const timeSlider = document.getElementById("timeSlider");
+  const simTimeLabel = document.getElementById("simTimeLabel");
+  const windSlider = document.getElementById("windSlider");
+  const windLabel = document.getElementById("windLabel");
+  const presetBtns = Array.from(document.querySelectorAll(".preset-btn"));
+
+  const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let reducedMotion = motionQuery.matches;
+
+  // State cuaca & waktu Karawang
+  const env = {
+    utcOffsetSeconds: DEFAULT_UTC_OFFSET,
+    tzLabel: "WIB",
+    isLiveTime: true,
+    simQuarter: 48, // 0..95 (step 15 menit)
+    weatherPreset: "live",
+    windOverride: null, // null = live, 0..100 = override
+    loaded: false,
+    offline: false,
+    current: {
+      tempC: null,
+      precipMm: 0,
+      rainMm: 0,
+      showersMm: 0,
+      weatherCode: null,
+      cloudPct: 24,
+      windKmh: 8,
+      probPct: null,
+    },
+    hourly: [],
+  };
+
+  // Snapshot scene tersinkron untuk renderer & audio
+  let activeScene = null;
+  let clockRenderKey = "";
+  let hintHidden = false;
+  let interactionCount = 0;
+  let isZen = false;
+
+  // Dimensi viewport dalam CSS px
+  let viewW = window.innerWidth;
+  let viewH = window.innerHeight;
+  let waterY = Math.round(viewH * 0.76);
+
+  // State pointer & interaksi kanvas
+  const pointer = {
+    x: viewW * 0.5,
+    y: viewH * 0.4,
+    active: false,
+    down: false,
+    lastX: viewW * 0.5,
+    lastY: viewH * 0.4,
+    vx: 0,
+    vy: 0,
+    windBoost: 0,
+    lastWakeAt: 0,
+    lastTrailAt: 0,
+    lastSwipeStarAt: 0,
+  };
+  let lastTap = { time: 0, x: 0, y: 0 };
+
+  // Geometri elemen interaktif di kanvas
+  let sunGeom = { visible: false, x: 0, y: 0, r: 22 };
+  let moonGeom = { visible: false, x: 0, y: 0, r: 20 };
+  let catGeom = { x: 0, y: 0, pierX: 0, pierY: 0, scale: 1 };
+
+  // Entitas visual
+  let stars = [];
+  let clouds = [];
+  let fireflies = [];
+  let raindrops = [];
+  let ripples = [];
+  let sparks = [];
+  let lanterns = [];
+  let shootingStars = [];
+  let shorelineLights = [];
+  let sunPulse = 0;
+  let moonPulse = 0;
+  let lightningAlpha = 0;
+  let nextLightningAt = 0;
+
+  const catState = {
+    happyUntil: 0,
+    tailPhase: 0,
+    nextBlinkAt: 2.5,
+    blinkUntil: 0,
+    bubbleText: "",
+    bubbleUntil: 0,
+    petCount: 0,
+  };
+
+  // Loop animasi
+  let rafId = null;
+  let lastFrameNow = performance.now();
+  let sceneClockSec = 0;
+
+  // Audio state
+  let soundEnabled = false;
+  let audioCtx = null;
+  let masterGain = null;
+  let noiseSource = null;
+  let rainFilter = null;
+  let rainGain = null;
+  let windFilter = null;
+  let windGain = null;
+  let catArrayBuffers = [];
+  let catAudioBuffers = [];
+  let catBytesPromise = null;
+  let catDecodePromise = null;
+  let activeCatSource = null;
+  let activeCatGain = null;
+
+  /* ---------------- Utilitas ---------------- */
+
+  function clamp(v, min, max) {
+    return Math.min(max, Math.max(min, v));
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function hexToRgb(hex) {
+    const clean = hex.replace("#", "");
+    const n = parseInt(clean, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgbToHex(r, g, b) {
+    const toHex = (c) => clamp(Math.round(c), 0, 255).toString(16).padStart(2, "0");
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+  }
+
+  function lerpHex(hexA, hexB, t) {
+    const a = hexToRgb(hexA);
+    const b = hexToRgb(hexB);
+    return rgbToHex(lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t));
+  }
+
+  function rgba(rgb, alpha) {
+    return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${clamp(alpha, 0, 1).toFixed(3)})`;
+  }
+
+  function announce(text) {
+    if (liveAnnouncer) liveAnnouncer.textContent = text;
+  }
+
+  function recordInteraction() {
+    interactionCount++;
+    if (!hintHidden && interactionCount >= 2 && interactHintEl) {
+      hintHidden = true;
+      interactHintEl.classList.add("is-hidden");
+    }
+  }
+
+  function formatOffsetTz(offsetSec) {
+    if (offsetSec === 25200) return "WIB";
+    if (offsetSec === 28800) return "WITA";
+    if (offsetSec === 32400) return "WIT";
+    const hours = offsetSec / 3600;
+    const sign = hours >= 0 ? "+" : "";
+    return `UTC${sign}${Number.isInteger(hours) ? hours : hours.toFixed(1)}`;
+  }
+
+  function getKarawangClock() {
+    const shifted = new Date(Date.now() + env.utcOffsetSeconds * 1000);
+    const hours = shifted.getUTCHours();
+    const minutes = shifted.getUTCMinutes();
+    const seconds = shifted.getUTCSeconds();
+    return {
+      hours,
+      minutes,
+      seconds,
+      fractionalHour: hours + minutes / 60 + seconds / 3600,
+    };
+  }
+
+  function describeWeatherCode(code, probPct) {
+    if (code === 0) return "Cerah";
+    if (code === 1 || code === 2) return "Cerah Berawan";
+    if (code === 3) return "Berawan";
+    if (code === 45 || code === 48) return "Berkabut";
+    if (code >= 51 && code <= 57) return "Gerimis";
+    if (code === 61 || code === 80) return "Hujan Ringan";
+    if (code === 63 || code === 81) return "Hujan Sedang";
+    if (code === 65 || code === 66 || code === 67 || code === 82) return "Hujan Lebat";
+    if (code >= 95) return "Badai Petir";
+    if (typeof probPct === "number" && probPct >= 55) return "Berpotensi Hujan";
+    return "Langit Tenang";
+  }
+
+  function computeRainIntensity({ precipMm, rainMm, showersMm, probPct, weatherCode }) {
+    const activeMm = Math.max(precipMm || 0, rainMm || 0, showersMm || 0);
+    let wmoFactor = 0;
+    if (weatherCode >= 95) wmoFactor = 0.94;
+    else if (weatherCode === 65 || weatherCode === 67 || weatherCode === 82) wmoFactor = 0.82;
+    else if (weatherCode === 63 || weatherCode === 66 || weatherCode === 81) wmoFactor = 0.58;
+    else if (weatherCode === 61 || weatherCode === 80) wmoFactor = 0.36;
+    else if (weatherCode >= 51 && weatherCode <= 57) wmoFactor = 0.22;
+
+    const gaugeFactor = activeMm > 0 ? clamp(0.2 + Math.sqrt(activeMm) * 0.36, 0, 1) : 0;
+    const probFactor =
+      typeof probPct === "number" && probPct >= 50
+        ? clamp(((probPct - 45) / 55) * 0.24, 0, 0.24)
+        : 0;
+
+    return clamp(Math.max(wmoFactor, gaugeFactor, probFactor), 0, 1);
+  }
+
+  function sampleSkyByHour(hourFloat) {
+    const h = ((hourFloat % 24) + 24) % 24;
+    for (let i = 0; i < SKY_STOPS.length - 1; i++) {
+      const a = SKY_STOPS[i];
+      const b = SKY_STOPS[i + 1];
+      if (h >= a[0] && h <= b[0]) {
+        const span = Math.max(0.0001, b[0] - a[0]);
+        const t = (h - a[0]) / span;
+        return {
+          top: lerpHex(a[1], b[1], t),
+          mid: lerpHex(a[2], b[2], t),
+          horizon: lerpHex(a[3], b[3], t),
+          glow: lerpHex(a[4], b[4], t),
+          glowAlpha: lerp(a[5], b[5], t),
+          starAlpha: lerp(a[6], b[6], t),
+          sunAlpha: lerp(a[7], b[7], t),
+          moonAlpha: lerp(a[8], b[8], t),
+          daylight: lerp(a[9], b[9], t),
+        };
+      }
+    }
+    return sampleSkyByHour(0);
+  }
+
+  function pickOvercastStops(daylight) {
+    if (daylight < 0.45) {
+      const t = daylight / 0.45;
+      return [
+        lerpHex(OVERCAST_NIGHT[0], OVERCAST_TWILIGHT[0], t),
+        lerpHex(OVERCAST_NIGHT[1], OVERCAST_TWILIGHT[1], t),
+        lerpHex(OVERCAST_NIGHT[2], OVERCAST_TWILIGHT[2], t),
+      ];
+    }
+    const t = (daylight - 0.45) / 0.55;
+    return [
+      lerpHex(OVERCAST_TWILIGHT[0], OVERCAST_DAY[0], t),
+      lerpHex(OVERCAST_TWILIGHT[1], OVERCAST_DAY[1], t),
+      lerpHex(OVERCAST_TWILIGHT[2], OVERCAST_DAY[2], t),
+    ];
+  }
+
+  function describeWind(windVal) {
+    if (windVal < 15) return "Tenang";
+    if (windVal < 40) return "Sepoi";
+    if (windVal < 72) return "Sedang";
+    return "Kencang";
+  }
+
+  /* ---------------- Sinkronisasi Cuaca & Jam Karawang ---------------- */
+
+  function computeActiveSnapshot() {
+    const clk = getKarawangClock();
+    const hours = env.isLiveTime ? clk.hours : Math.floor(env.simQuarter / 4);
+    const minutes = env.isLiveTime ? clk.minutes : (env.simQuarter % 4) * 15;
+    const hourFloat = env.isLiveTime ? clk.fractionalHour : env.simQuarter * 0.25;
+
+    const slot = env.hourly[hours] || {};
+    const cur = env.current;
+
+    let tempC = cur.tempC;
+    let precipMm = Math.max(cur.precipMm || 0, cur.rainMm || 0, cur.showersMm || 0);
+    let rainMm = cur.rainMm || 0;
+    let showersMm = cur.showersMm || 0;
+    let weatherCode = cur.weatherCode;
+    let cloudPct = cur.cloudPct ?? 24;
+    let probPct = cur.probPct ?? slot.probPct ?? null;
+    let windKmh = cur.windKmh ?? slot.windKmh ?? 8;
+
+    if (!env.isLiveTime && env.loaded) {
+      precipMm = slot.precipMm ?? precipMm;
+      rainMm = slot.precipMm ?? rainMm;
+      showersMm = 0;
+      weatherCode = slot.weatherCode ?? weatherCode;
+      cloudPct = slot.cloudPct ?? cloudPct;
+      probPct = slot.probPct ?? probPct;
+      windKmh = slot.windKmh ?? windKmh;
+    }
+
+    if (env.weatherPreset === "clear") {
+      weatherCode = 0;
+      precipMm = 0;
+      rainMm = 0;
+      showersMm = 0;
+      cloudPct = 14;
+      probPct = 5;
+    } else if (env.weatherPreset === "drizzle") {
+      weatherCode = 53;
+      precipMm = 0.6;
+      rainMm = 0.6;
+      showersMm = 0;
+      cloudPct = 76;
+      probPct = 78;
+    } else if (env.weatherPreset === "rain") {
+      weatherCode = 63;
+      precipMm = 3.2;
+      rainMm = 3.2;
+      showersMm = 0;
+      cloudPct = 88;
+      probPct = 92;
+    } else if (env.weatherPreset === "storm") {
+      weatherCode = 95;
+      precipMm = 8.4;
+      rainMm = 8.4;
+      showersMm = 0;
+      cloudPct = 98;
+      probPct = 98;
+      windKmh = Math.max(windKmh, 28);
+    }
+
+    const rainIntensity = computeRainIntensity({
+      precipMm,
+      rainMm,
+      showersMm,
+      probPct,
+      weatherCode,
+    });
+    const isStorm = (weatherCode !== null && weatherCode >= 95) || env.weatherPreset === "storm";
+
+    const liveWindScale = clamp((windKmh / 42) * 100, 6, 100);
+    const windLevel = env.windOverride !== null ? env.windOverride : Math.round(liveWindScale);
+    const windFactor = windLevel / 100;
+
+    const clearSky = sampleSkyByHour(hourFloat);
+    const cloudRatio = clamp(cloudPct / 100, 0, 1);
+    const overcastFactor = clamp(cloudRatio * 0.72 + rainIntensity * 0.45, 0, 0.92);
+    const overcastStops = pickOvercastStops(clearSky.daylight);
+
+    let top = lerpHex(clearSky.top, overcastStops[0], overcastFactor);
+    let mid = lerpHex(clearSky.mid, overcastStops[1], overcastFactor);
+    let horizon = lerpHex(clearSky.horizon, overcastStops[2], overcastFactor);
+
+    if (rainIntensity > 0.25) {
+      const stormTarget = clearSky.daylight > 0.35 ? STORM_DARK_DAY : STORM_DARK_NIGHT;
+      const stormAmount = (rainIntensity - 0.25) * 0.36;
+      top = lerpHex(top, stormTarget, stormAmount);
+      mid = lerpHex(mid, stormTarget, stormAmount * 0.78);
+      horizon = lerpHex(horizon, stormTarget, stormAmount * 0.48);
+    }
+
+    const cloudDim = clamp(1 - cloudRatio * 0.76 - rainIntensity * 0.22, 0.1, 1);
+    const starAlpha = clamp(clearSky.starAlpha * clamp(1 - cloudRatio * 0.88, 0, 1), 0, 1);
+    const sunAlpha = clamp(clearSky.sunAlpha * cloudDim, 0, 1);
+    const moonAlpha = clamp(clearSky.moonAlpha * cloudDim, 0, 1);
+
+    return {
+      hours,
+      minutes,
+      hourFloat,
+      tempC,
+      weatherCode,
+      cloudPct,
+      probPct,
+      rainIntensity,
+      isStorm,
+      windLevel,
+      windFactor,
+      top,
+      mid,
+      horizon,
+      glow: clearSky.glow,
+      glowAlpha: clearSky.glowAlpha * (1 - overcastFactor * 0.65),
+      daylight: clearSky.daylight,
+      starAlpha,
+      sunAlpha,
+      moonAlpha,
+      isNight: clearSky.daylight < 0.34,
+    };
+  }
+
+  function syncEnvironmentUI() {
+    activeScene = computeActiveSnapshot();
+    const s = activeScene;
+
+    const hh = String(s.hours).padStart(2, "0");
+    const mm = String(s.minutes).padStart(2, "0");
+    const clockStr = `${hh}:${mm}`;
+    const key = `${clockStr}|${env.isLiveTime}|${env.weatherPreset}|${s.windLevel}|${env.loaded}|${env.offline}|${s.tempC}|${s.weatherCode}|${s.probPct}`;
+
+    if (key !== clockRenderKey) {
+      clockRenderKey = key;
+
+      liveClockEl.textContent = clockStr;
+      liveClockEl.dateTime = clockStr;
+      tzBadgeEl.textContent = env.tzLabel;
+      simTimeLabel.textContent = clockStr;
+
+      const isSim = !env.isLiveTime || env.weatherPreset !== "live" || env.windOverride !== null;
+      modeLabel.textContent = isSim ? "SIMULASI" : "LIVE";
+      modeLabel.classList.toggle("is-sim", isSim);
+      drawerToggleBtn.classList.toggle("has-override", isSim);
+
+      liveResetBtn.classList.toggle("is-live", env.isLiveTime);
+      liveResetBtn.textContent = env.isLiveTime ? "Live" : "Kembali Live";
+
+      if (env.windOverride === null) {
+        windSlider.value = String(s.windLevel);
+      }
+      windLabel.textContent = describeWind(s.windLevel);
+
+      weatherLocEl.textContent = env.offline ? `${KARAWANG.city} · Lokal` : KARAWANG.city;
+      weatherTempEl.textContent = typeof s.tempC === "number" ? `${Math.round(s.tempC)}°C` : "--°C";
+
+      let condText = "Langit Lokal";
+      if (env.weatherPreset !== "live") {
+        condText = `${describeWeatherCode(s.weatherCode, s.probPct)} (Simulasi)`;
+      } else if (env.loaded) {
+        condText = describeWeatherCode(s.weatherCode, s.probPct);
+      } else if (s.daylight >= 0.45) {
+        condText = "Siang di Karawang";
+      } else {
+        condText = "Malam di Karawang";
+      }
+
+      const tempPart = typeof s.tempC === "number" ? ` · ${Math.round(s.tempC)}°C` : "";
+      const probPart =
+        typeof s.probPct === "number" ? ` · Peluang hujan ${Math.round(s.probPct)}%` : "";
+      weatherLineEl.textContent = `${condText}${tempPart}${probPart}`;
+
+      metaThemeColor.setAttribute("content", s.top);
+      document.body.classList.toggle("is-night", s.isNight);
+      document.body.classList.toggle("is-day", !s.isNight);
+    }
+
+    syncRainCount();
+    syncAudioAmbience();
+
+    if (reducedMotion) {
+      renderFrame(0);
+    }
+  }
+
+  async function fetchJsonWithTimeout(url, timeoutMs = 6000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function refreshKarawangWeather() {
+    const params = new URLSearchParams({
+      latitude: String(KARAWANG.lat),
+      longitude: String(KARAWANG.lon),
+      current:
+        "temperature_2m,precipitation,rain,showers,weather_code,cloud_cover,wind_speed_10m,is_day",
+      hourly: "precipitation_probability,precipitation,weather_code,cloud_cover,wind_speed_10m",
+      forecast_days: "1",
+      timezone: "auto",
+    });
+
+    const data = await fetchJsonWithTimeout(`https://api.open-meteo.com/v1/forecast?${params}`);
+    if (typeof data.utc_offset_seconds === "number") {
+      env.utcOffsetSeconds = data.utc_offset_seconds;
+      env.tzLabel = formatOffsetTz(data.utc_offset_seconds);
+    }
+
+    const times = data.hourly?.time || [];
+    const probs = data.hourly?.precipitation_probability || [];
+    const precips = data.hourly?.precipitation || [];
+    const codes = data.hourly?.weather_code || [];
+    const cloudsHourly = data.hourly?.cloud_cover || [];
+    const windsHourly = data.hourly?.wind_speed_10m || [];
+
+    env.hourly = times.map((_, i) => ({
+      probPct: typeof probs[i] === "number" ? probs[i] : null,
+      precipMm: typeof precips[i] === "number" ? precips[i] : 0,
+      weatherCode: typeof codes[i] === "number" ? codes[i] : 0,
+      cloudPct: typeof cloudsHourly[i] === "number" ? cloudsHourly[i] : 24,
+      windKmh: typeof windsHourly[i] === "number" ? windsHourly[i] : 8,
+    }));
+
+    const cur = data.current || {};
+    const clk = getKarawangClock();
+    env.current = {
+      tempC: typeof cur.temperature_2m === "number" ? cur.temperature_2m : null,
+      precipMm: typeof cur.precipitation === "number" ? cur.precipitation : 0,
+      rainMm: typeof cur.rain === "number" ? cur.rain : 0,
+      showersMm: typeof cur.showers === "number" ? cur.showers : 0,
+      weatherCode: typeof cur.weather_code === "number" ? cur.weather_code : null,
+      cloudPct: typeof cur.cloud_cover === "number" ? cur.cloud_cover : 24,
+      windKmh: typeof cur.wind_speed_10m === "number" ? cur.wind_speed_10m : 8,
+      probPct: env.hourly[clk.hours]?.probPct ?? null,
+    };
+
+    env.loaded = true;
+    env.offline = false;
+    syncEnvironmentUI();
+  }
+
+  /* ---------------- Inisialisasi Entitas Kanvas ---------------- */
+
+  function initStars() {
+    const count = viewW < 600 ? 90 : 165;
+    const tints = [
+      [246, 239, 226],
+      [214, 229, 255],
+      [255, 232, 186],
+    ];
+    stars = [];
+    for (let i = 0; i < count; i++) {
+      stars.push({
+        x: Math.random() * viewW,
+        y: Math.random() * (waterY * 0.9),
+        r: 0.45 + Math.random() * 1.35,
+        baseAlpha: 0.28 + Math.random() * 0.72,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.8 + Math.random() * 2.1,
+        tint: tints[i % tints.length],
+      });
+    }
+  }
+
+  function initClouds() {
+    const count = viewW < 600 ? 5 : 8;
+    clouds = [];
+    for (let i = 0; i < count; i++) {
+      const puffs = [];
+      const puffCount = 4 + (i % 3);
+      for (let p = 0; p < puffCount; p++) {
+        puffs.push({
+          ox: (p - (puffCount - 1) / 2) * (24 + Math.random() * 14),
+          oy: (Math.random() - 0.5) * 14,
+          rx: 32 + Math.random() * 34,
+          ry: 16 + Math.random() * 15,
+        });
+      }
+      clouds.push({
+        x: Math.random() * (viewW + 240) - 120,
+        y: viewH * (0.1 + Math.random() * 0.36),
+        speed: 6 + Math.random() * 11,
+        scale: 0.8 + Math.random() * 0.75,
+        opacity: 0.55 + Math.random() * 0.4,
+        puffs,
+      });
+    }
+  }
+
+  function initFireflies() {
+    const count = viewW < 600 ? 16 : 26;
+    fireflies = [];
+    for (let i = 0; i < count; i++) {
+      fireflies.push({
+        x: Math.random() * viewW,
+        y: viewH * (0.18 + Math.random() * 0.62),
+        vx: (Math.random() - 0.5) * 14,
+        vy: (Math.random() - 0.5) * 10,
+        r: 1.3 + Math.random() * 1.9,
+        phase: Math.random() * Math.PI * 2,
+        warm: i % 3 !== 0,
+      });
+    }
+  }
+
+  function initShorelineLights() {
+    const count = viewW < 600 ? 14 : 24;
+    shorelineLights = [];
+    for (let i = 0; i < count; i++) {
+      shorelineLights.push({
+        u: 0.05 + (i / count) * 0.9 + (Math.random() - 0.5) * 0.03,
+        dy: -2 - Math.random() * 9,
+        r: 1 + Math.random() * 1.4,
+        phase: Math.random() * Math.PI * 2,
+        warmth: Math.random(),
+      });
+    }
+  }
+
+  function makeRaindrop(scatterY) {
+    const intensity = activeScene ? activeScene.rainIntensity : 0;
+    const depth = 0.45 + Math.random() * 0.55;
+    return {
+      x: Math.random() * (viewW + 140) - 70,
+      y: scatterY ? Math.random() * waterY : -Math.random() * 80,
+      depth,
+      len: 10 + depth * (9 + intensity * 16),
+      speed: (380 + intensity * 520) * depth,
+      alpha: (0.14 + intensity * 0.36) * depth,
+    };
+  }
+
+  function syncRainCount() {
+    const intensity = activeScene ? activeScene.rainIntensity : 0;
+    if (intensity <= 0.02) {
+      raindrops = [];
+      return;
+    }
+    const maxDrops = viewW < 600 ? 95 : 185;
+    const target = Math.max(12, Math.round(maxDrops * clamp(intensity, 0.08, 1)));
+    while (raindrops.length < target) {
+      raindrops.push(makeRaindrop(true));
+    }
+    if (raindrops.length > target) {
+      raindrops.length = target;
+    }
+  }
+
+  function updateLayoutGeometry() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    viewW = Math.max(1, window.innerWidth);
+    viewH = Math.max(1, window.innerHeight);
+    waterY = Math.round(viewH * (viewH < 560 ? 0.72 : 0.76));
+
+    canvas.width = Math.round(viewW * dpr);
+    canvas.height = Math.round(viewH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const pierOffsetRight = clamp(viewW * 0.13, 86, 156);
+    const pierX = Math.round(viewW - pierOffsetRight);
+    const pierY = waterY + 8;
+    const catScale = viewW < 480 ? 0.88 : 1;
+    catGeom = {
+      pierX,
+      pierY,
+      x: pierX - 24 * catScale,
+      y: pierY - 22 * catScale,
+      scale: catScale,
+    };
+
+    initStars();
+    initClouds();
+    initFireflies();
+    initShorelineLights();
+    syncRainCount();
+  }
+
+  /* ---------------- Aksi Interaktif ---------------- */
+
+  function spawnRipple(x, y, strength = 1, isGold = false) {
+    const clampedY = clamp(y, waterY + 2, viewH - 4);
+    const rings = strength > 0.7 ? 2 : 1;
+    for (let i = 0; i < rings; i++) {
+      ripples.push({
+        x,
+        y: clampedY,
+        r: 4 + i * 5,
+        maxR: (22 + strength * 46) * (1 + i * 0.25),
+        speed: 38 + strength * 32,
+        alpha: 0.42 + strength * 0.35 - i * 0.12,
+        isGold,
+      });
+    }
+    if (ripples.length > 70) ripples.splice(0, ripples.length - 70);
+  }
+
+  function spawnSparkBurst(x, y, count = 12, colorHex = "#f5d78c") {
+    const rgb = hexToRgb(colorHex);
+    const n = reducedMotion ? Math.min(4, count) : count;
+    for (let i = 0; i < n; i++) {
+      const ang = (Math.PI * 2 * i) / n + (Math.random() - 0.5) * 0.45;
+      const spd = 28 + Math.random() * 88;
+      sparks.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 12,
+        r: 1.4 + Math.random() * 2.2,
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.45,
+        rgb,
+      });
+    }
+    if (sparks.length > 260) sparks.splice(0, sparks.length - 260);
+  }
+
+  function spawnTrailSpark(x, y, rgb) {
+    sparks.push({
+      x: x + (Math.random() - 0.5) * 4,
+      y: y + (Math.random() - 0.5) * 4,
+      vx: (Math.random() - 0.5) * 18,
+      vy: -8 - Math.random() * 18,
+      r: 1.2 + Math.random() * 1.4,
+      life: 0,
+      maxLife: 0.42 + Math.random() * 0.28,
+      rgb,
+    });
+    if (sparks.length > 260) sparks.splice(0, sparks.length - 260);
+  }
+
+  function releaseLantern(startX, startY, withSound = true) {
+    if (lanterns.length >= 24) lanterns.shift();
+    const x =
+      typeof startX === "number"
+        ? clamp(startX, 34, viewW - 34)
+        : clamp(viewW * (0.2 + Math.random() * 0.6), 40, viewW - 40);
+    const y =
+      typeof startY === "number"
+        ? clamp(startY, 80, waterY - 12)
+        : waterY - 16 - Math.random() * 34;
+
+    lanterns.push({
+      x,
+      y,
+      vy: 24 + Math.random() * 18,
+      swayPhase: Math.random() * Math.PI * 2,
+      swayAmp: 10 + Math.random() * 14,
+      scale: 0.78 + Math.random() * 0.42,
+      alpha: 0,
+    });
+    spawnSparkBurst(x, y, 10, "#ffcf7d");
+    if (withSound) playLanternTone();
+    recordInteraction();
+    if (reducedMotion) renderFrame(0);
+  }
+
+  function launchShootingStar(startX, startY, vx, vy, withSound = true) {
+    const sx = typeof startX === "number" ? startX : viewW * (0.18 + Math.random() * 0.58);
+    const sy = typeof startY === "number" ? startY : viewH * (0.08 + Math.random() * 0.24);
+    const dir = sx < viewW * 0.55 ? 1 : -1;
+    const starVx = typeof vx === "number" ? vx : dir * (320 + Math.random() * 180);
+    const starVy = typeof vy === "number" ? vy : 110 + Math.random() * 100;
+
+    shootingStars.push({
+      x: sx,
+      y: sy,
+      vx: starVx,
+      vy: starVy,
+      life: 0,
+      maxLife: 0.75 + Math.random() * 0.25,
+    });
+    if (shootingStars.length > 8) shootingStars.shift();
+    spawnSparkBurst(sx, sy, 8, "#f7ebd2");
+    if (withSound) playShootingStarSound();
+    recordInteraction();
+    if (reducedMotion) renderFrame(0);
+  }
+
+  function petCat() {
+    const s = activeScene || computeActiveSnapshot();
+    catState.happyUntil = sceneClockSec + 2.4;
+    catState.petCount++;
+
+    const phrases = s.isStorm
+      ? ["petir!", "merapat dulu~", "meong!"]
+      : s.rainIntensity > 0.25
+        ? ["gerimis ya...", "dingin tapi tenang", "meong~"]
+        : s.isNight
+          ? ["malam, Karawang", "bintangnya terang", "meong~"]
+          : ["anginnya sepoi", "langitnya tenang", "meong~"];
+    catState.bubbleText = phrases[catState.petCount % phrases.length];
+    catState.bubbleUntil = sceneClockSec + 2.6;
+
+    spawnSparkBurst(catGeom.x, catGeom.y - 16, 11, "#f7d486");
+    playCatMeow();
+    recordInteraction();
+    announce(`Kucing di dermaga menyapa: ${catState.bubbleText}`);
+    if (reducedMotion) renderFrame(0);
+  }
+
+  function triggerSkyChimeAt(x, y, withSound = true) {
+    const ratio = clamp(x / Math.max(1, viewW), 0, 0.999);
+    const idx = Math.floor(ratio * PENTATONIC_MIDI.length);
+    const midi = PENTATONIC_MIDI[idx];
+    const isDay = activeScene ? !activeScene.isNight : false;
+    spawnSparkBurst(x, y, 12, isDay ? "#fff3cf" : "#e8c87a");
+    if (withSound) playSkyChime(midi);
+    recordInteraction();
+    if (reducedMotion) renderFrame(0);
+  }
+
+  /* ---------------- Web Audio Soundscape ---------------- */
+
+  function preloadCatBytes() {
+    if (catBytesPromise) return catBytesPromise;
+    catBytesPromise = Promise.all(
+      CAT_SFX_PATHS.map((url) =>
+        fetch(url)
+          .then((res) => (res.ok ? res.arrayBuffer() : null))
+          .catch(() => null)
+      )
+    ).then((list) => {
+      catArrayBuffers = list.filter(Boolean);
+      return catArrayBuffers;
+    });
+    return catBytesPromise;
+  }
+
+  function decodeCatBuffers(context) {
+    if (!context || catDecodePromise) return catDecodePromise;
+    catDecodePromise = preloadCatBytes().then((rawList) =>
+      Promise.all(
+        rawList.map((raw) => context.decodeAudioData(raw.slice(0)).catch(() => null))
+      ).then((decoded) => {
+        catAudioBuffers = decoded.filter(Boolean);
+        return catAudioBuffers;
+      })
+    );
+    return catDecodePromise;
+  }
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      audioCtx = new Ctx();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = soundEnabled ? 0.85 : 0;
+      masterGain.connect(audioCtx.destination);
+
+      // Bed suara hujan & angin berbasis pink/brown noise
+      const len = audioCtx.sampleRate * 3;
+      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + white * 0.029;
+        b1 = 0.985 * b1 + white * 0.032;
+        b2 = 0.95 * b2 + white * 0.048;
+        data[i] = (b0 + b1 + b2 + white * 0.018) * 1.4;
+      }
+
+      noiseSource = audioCtx.createBufferSource();
+      noiseSource.buffer = buf;
+      noiseSource.loop = true;
+
+      rainFilter = audioCtx.createBiquadFilter();
+      rainFilter.type = "lowpass";
+      rainFilter.frequency.value = 1100;
+
+      rainGain = audioCtx.createGain();
+      rainGain.gain.value = 0;
+
+      windFilter = audioCtx.createBiquadFilter();
+      windFilter.type = "bandpass";
+      windFilter.frequency.value = 340;
+      windFilter.Q.value = 1.4;
+
+      windGain = audioCtx.createGain();
+      windGain.gain.value = 0;
+
+      noiseSource.connect(rainFilter).connect(rainGain).connect(masterGain);
+      noiseSource.connect(windFilter).connect(windGain).connect(masterGain);
+      noiseSource.start();
+    }
+
+    if (audioCtx.state === "suspended" && soundEnabled) {
+      audioCtx.resume().catch(() => {});
+    }
+    decodeCatBuffers(audioCtx);
+    return audioCtx;
+  }
+
+  function syncAudioAmbience() {
+    if (!audioCtx || !masterGain || !rainGain || !windGain) return;
+    const now = audioCtx.currentTime;
+    const s = activeScene;
+    if (!soundEnabled || !s || document.hidden) {
+      masterGain.gain.setTargetAtTime(0, now, 0.08);
+      return;
+    }
+
+    masterGain.gain.setTargetAtTime(0.85, now, 0.08);
+    const rainTarget = s.rainIntensity > 0.03 ? 0.03 + s.rainIntensity * 0.18 : 0;
+    const rainCutoff = 700 + s.rainIntensity * 2200;
+    rainGain.gain.setTargetAtTime(rainTarget, now, 0.25);
+    rainFilter.frequency.setTargetAtTime(rainCutoff, now, 0.25);
+
+    const windTarget = 0.012 + s.windFactor * 0.048;
+    const windFreq = 260 + s.windFactor * 360;
+    windGain.gain.setTargetAtTime(windTarget, now, 0.3);
+    windFilter.frequency.setTargetAtTime(windFreq, now, 0.3);
+  }
+
+  function midiToFreq(midi) {
+    return 440 * Math.pow(2, (midi - 69) / 12);
+  }
+
+  function playTone(freq, dur, type, peakGain, delay = 0, attack = 0.01) {
+    if (!soundEnabled || !audioCtx || !masterGain) return;
+    const start = audioCtx.currentTime + delay;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, start);
+
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.linearRampToValueAtTime(peakGain, start + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+    osc.connect(g).connect(masterGain);
+    osc.start(start);
+    osc.stop(start + dur + 0.03);
+  }
+
+  function playSkyChime(midi) {
+    if (!soundEnabled || !ensureAudio()) return;
+    const f = midiToFreq(midi);
+    playTone(f, 0.7, "sine", 0.11, 0, 0.008);
+    playTone(f * 2, 0.35, "triangle", 0.035, 0.01, 0.008);
+  }
+
+  function playWaterDrop(x) {
+    if (!soundEnabled || !ensureAudio()) return;
+    const ratio = clamp(x / Math.max(1, viewW), 0, 0.999);
+    const midi = PENTATONIC_MIDI[Math.floor(ratio * 6)] - 12;
+    const start = audioCtx.currentTime;
+    const f = midiToFreq(midi);
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(f * 0.92, start);
+    osc.frequency.exponentialRampToValueAtTime(f * 1.18, start + 0.09);
+
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.linearRampToValueAtTime(0.11, start + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + 0.38);
+
+    osc.connect(g).connect(masterGain);
+    osc.start(start);
+    osc.stop(start + 0.4);
+  }
+
+  function playCelestialChord() {
+    if (!soundEnabled || !ensureAudio()) return;
+    [65, 69, 72, 76, 79].forEach((m, idx) => {
+      playTone(midiToFreq(m), 1.35, "sine", 0.06, idx * 0.055, 0.03);
+    });
+  }
+
+  function playLanternTone() {
+    if (!soundEnabled || !ensureAudio()) return;
+    playTone(midiToFreq(65), 0.7, "sine", 0.075, 0, 0.02);
+    playTone(midiToFreq(72), 0.85, "sine", 0.065, 0.09, 0.025);
+  }
+
+  function playShootingStarSound() {
+    if (!soundEnabled || !ensureAudio()) return;
+    [79, 81, 84, 89].forEach((m, i) => {
+      playTone(midiToFreq(m), 0.36, "sine", 0.045, i * 0.045, 0.006);
+    });
+  }
+
+  function playThunderRumble() {
+    if (!soundEnabled || !audioCtx || !masterGain || !noiseSource) return;
+    const now = audioCtx.currentTime;
+    const bufLen = Math.floor(audioCtx.sampleRate * 1.8);
+    const buf = audioCtx.createBuffer(1, bufLen, audioCtx.sampleRate);
+    const ch = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < bufLen; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.03 * white) / 1.03;
+      ch[i] = last * 3.5;
+    }
+
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(190, now);
+    filter.frequency.exponentialRampToValueAtTime(65, now + 1.7);
+
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 1.75);
+
+    src.connect(filter).connect(g).connect(masterGain);
+    src.start(now);
+  }
+
+  function playCatMeow() {
+    if (!soundEnabled || !ensureAudio()) return;
+    const now = audioCtx.currentTime;
+    if (catAudioBuffers.length > 0) {
+      if (activeCatSource && activeCatGain) {
+        try {
+          activeCatGain.gain.cancelScheduledValues(now);
+          activeCatGain.gain.setValueAtTime(Math.max(activeCatGain.gain.value, 0.0001), now);
+          activeCatGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.035);
+          activeCatSource.stop(now + 0.04);
+        } catch {
+          // Node sudah berhenti
+        }
+      }
+      const buf = catAudioBuffers[Math.floor(Math.random() * catAudioBuffers.length)];
+      const src = audioCtx.createBufferSource();
+      const g = audioCtx.createGain();
+      src.buffer = buf;
+      src.playbackRate.value = 0.98 + Math.random() * 0.05;
+      g.gain.setValueAtTime(0.42, now);
+      src.connect(g).connect(masterGain);
+
+      activeCatSource = src;
+      activeCatGain = g;
+      src.onended = () => {
+        if (activeCatSource === src) {
+          activeCatSource = null;
+          activeCatGain = null;
+        }
+      };
+      src.start(now);
+      return;
+    }
+
+    decodeCatBuffers(audioCtx);
+    playTone(580, 0.18, "triangle", 0.08, 0, 0.015);
+  }
+
+  function updateSoundButtonUI() {
+    soundToggleBtn.setAttribute("aria-pressed", String(soundEnabled));
+    soundToggleBtn.classList.toggle("is-active", soundEnabled);
+    soundToggleBtn.setAttribute(
+      "aria-label",
+      soundEnabled ? "Matikan suara ambient" : "Aktifkan suara ambient"
+    );
+    soundToggleBtn.innerHTML = soundEnabled
+      ? `<svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+          <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+          <path d="M18.8 5.8a9 9 0 0 1 0 12.4" />
+        </svg>
+        <span class="hud-pill-text">Suara: Hidup</span>`
+      : `<svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+          <line x1="22" y1="9" x2="16" y2="15" />
+          <line x1="16" y1="9" x2="22" y2="15" />
+        </svg>
+        <span class="hud-pill-text">Suara: Mati</span>`;
+  }
+
+  function toggleSound() {
+    soundEnabled = !soundEnabled;
+    if (soundEnabled) {
+      ensureAudio();
+    }
+    syncAudioAmbience();
+    updateSoundButtonUI();
+    announce(soundEnabled ? "Suara ambient diaktifkan" : "Suara ambient dimatikan");
+  }
+
+  /* ---------------- Render Kanvas ---------------- */
+
+  function drawSkyAndAtmosphere(s) {
+    const grad = ctx.createLinearGradient(0, 0, 0, waterY);
+    grad.addColorStop(0, s.top);
+    grad.addColorStop(0.54, s.mid);
+    grad.addColorStop(1, s.horizon);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, viewW, waterY + 2);
+
+    // Pendaran atmosfer matahari/bulan di langit
+    const glowRgb = hexToRgb(s.glow);
+    const glowCenterX = sunGeom.visible ? sunGeom.x : moonGeom.visible ? moonGeom.x : viewW * 0.72;
+    const glowCenterY = sunGeom.visible ? sunGeom.y : moonGeom.visible ? moonGeom.y : waterY * 0.35;
+    const atm = ctx.createRadialGradient(
+      glowCenterX,
+      glowCenterY,
+      10,
+      glowCenterX,
+      glowCenterY,
+      Math.max(viewW, viewH) * 0.62
+    );
+    atm.addColorStop(0, rgba(glowRgb, s.glowAlpha));
+    atm.addColorStop(1, rgba(glowRgb, 0));
+    ctx.fillStyle = atm;
+    ctx.fillRect(0, 0, viewW, waterY);
+
+    if (lightningAlpha > 0.01) {
+      ctx.fillStyle = `rgba(225, 238, 255, ${(lightningAlpha * 0.36).toFixed(3)})`;
+      ctx.fillRect(0, 0, viewW, waterY);
+    }
+  }
+
+  function drawStarsAndShootingStars(s) {
+    if (s.starAlpha > 0.02) {
+      for (const st of stars) {
+        const tw = reducedMotion ? 1 : 0.65 + 0.35 * Math.sin(sceneClockSec * st.speed + st.phase);
+        const alpha = s.starAlpha * st.baseAlpha * tw;
+        if (alpha <= 0.02) continue;
+        ctx.fillStyle = rgba(st.tint, alpha);
+        ctx.beginPath();
+        ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    for (const sh of shootingStars) {
+      const p = sh.life / sh.maxLife;
+      const alpha = Math.sin(p * Math.PI);
+      const tailLen = 95;
+      const speed = Math.hypot(sh.vx, sh.vy) || 1;
+      const tx = sh.x - (sh.vx / speed) * tailLen;
+      const ty = sh.y - (sh.vy / speed) * tailLen;
+
+      const tail = ctx.createLinearGradient(sh.x, sh.y, tx, ty);
+      tail.addColorStop(0, `rgba(255, 245, 214, ${(alpha * 0.92).toFixed(3)})`);
+      tail.addColorStop(1, "rgba(255, 245, 214, 0)");
+
+      ctx.strokeStyle = tail;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(sh.x, sh.y);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+    }
+  }
+
+  function drawCelestials(s) {
+    // Matahari (05:15 - 18:45)
+    if (s.sunAlpha > 0.02 && s.hourFloat >= 5.2 && s.hourFloat <= 18.8) {
+      const progress = clamp((s.hourFloat - 5.25) / 13.5, 0, 1);
+      const sx = viewW * (0.14 + progress * 0.72);
+      const arcHeight = Math.sin(progress * Math.PI);
+      const sy = waterY * (0.88 - arcHeight * 0.7);
+      const r = viewW < 540 ? 20 : 25;
+
+      sunGeom = { visible: true, x: sx, y: sy, r: r + 18 };
+
+      ctx.save();
+      ctx.globalAlpha = s.sunAlpha;
+      const haloR = r * (3.2 + sunPulse * 1.4);
+      const halo = ctx.createRadialGradient(sx, sy, r * 0.3, sx, sy, haloR);
+      halo.addColorStop(0, "rgba(255, 250, 224, 0.92)");
+      halo.addColorStop(0.35, "rgba(255, 223, 146, 0.56)");
+      halo.addColorStop(1, "rgba(255, 198, 108, 0)");
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(sx, sy, haloR, 0, Math.PI * 2);
+      ctx.fill();
+
+      const disc = ctx.createRadialGradient(sx - r * 0.22, sy - r * 0.22, 2, sx, sy, r);
+      disc.addColorStop(0, "#fffef4");
+      disc.addColorStop(0.75, "#ffe49f");
+      disc.addColorStop(1, "#f2b95d");
+      ctx.fillStyle = disc;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      sunGeom.visible = false;
+    }
+
+    // Bulan sabit (17:45 - 06:15)
+    if (s.moonAlpha > 0.02 && (s.hourFloat >= 17.75 || s.hourFloat <= 6.25)) {
+      const shifted = s.hourFloat >= 17.75 ? s.hourFloat - 17.75 : s.hourFloat + 6.25;
+      const progress = clamp(shifted / 12.5, 0, 1);
+      const mx = viewW * (0.16 + progress * 0.68);
+      const arcHeight = Math.sin(progress * Math.PI);
+      const my = waterY * (0.82 - arcHeight * 0.64);
+      const r = viewW < 540 ? 18 : 22;
+
+      moonGeom = { visible: true, x: mx, y: my, r: r + 18 };
+
+      ctx.save();
+      ctx.globalAlpha = s.moonAlpha;
+      const auraR = r * (2.8 + moonPulse * 1.3);
+      const aura = ctx.createRadialGradient(mx, my, r * 0.4, mx, my, auraR);
+      aura.addColorStop(0, "rgba(220, 232, 255, 0.36)");
+      aura.addColorStop(1, "rgba(220, 232, 255, 0)");
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(mx, my, auraR, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (!drawCelestials.moonCache || drawCelestials.moonRadius !== r) {
+        const mCanvas = document.createElement("canvas");
+        const box = r * 3;
+        mCanvas.width = box;
+        mCanvas.height = box;
+        const mCtx = mCanvas.getContext("2d");
+        const cx = box / 2;
+        const cy = box / 2;
+        const grad = mCtx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+        grad.addColorStop(0, "#fcfdff");
+        grad.addColorStop(1, "#cedcf2");
+        mCtx.fillStyle = grad;
+        mCtx.beginPath();
+        mCtx.arc(cx, cy, r, 0, Math.PI * 2);
+        mCtx.fill();
+        mCtx.globalCompositeOperation = "destination-out";
+        mCtx.beginPath();
+        mCtx.arc(cx - r * 0.44, cy - r * 0.24, r * 0.84, 0, Math.PI * 2);
+        mCtx.fill();
+        drawCelestials.moonCache = mCanvas;
+        drawCelestials.moonRadius = r;
+      }
+
+      const cachedMoon = drawCelestials.moonCache;
+      ctx.drawImage(cachedMoon, mx - cachedMoon.width / 2, my - cachedMoon.height / 2);
+      ctx.restore();
+    } else {
+      moonGeom.visible = false;
+    }
+  }
+
+  function drawClouds(s) {
+    const cloudFactor = clamp(s.cloudPct / 100, 0.1, 1);
+    const activeCount = Math.max(2, Math.round(clouds.length * cloudFactor));
+    const dayCloud = [245, 240, 232];
+    const duskCloud = [180, 148, 146];
+    const nightCloud = [28, 40, 58];
+    const baseRgb =
+      s.daylight > 0.55
+        ? dayCloud
+        : s.daylight > 0.22
+          ? [
+              Math.round(lerp(duskCloud[0], dayCloud[0], (s.daylight - 0.22) / 0.33)),
+              Math.round(lerp(duskCloud[1], dayCloud[1], (s.daylight - 0.22) / 0.33)),
+              Math.round(lerp(duskCloud[2], dayCloud[2], (s.daylight - 0.22) / 0.33)),
+            ]
+          : [
+              Math.round(lerp(nightCloud[0], duskCloud[0], s.daylight / 0.22)),
+              Math.round(lerp(nightCloud[1], duskCloud[1], s.daylight / 0.22)),
+              Math.round(lerp(nightCloud[2], duskCloud[2], s.daylight / 0.22)),
+            ];
+
+    for (let i = 0; i < activeCount; i++) {
+      const c = clouds[i];
+      const alpha = (0.14 + cloudFactor * 0.26) * c.opacity;
+      for (const pf of c.puffs) {
+        const px = c.x + pf.ox * c.scale;
+        const py = c.y + pf.oy * c.scale;
+        const rx = pf.rx * c.scale;
+        const ry = pf.ry * c.scale;
+
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.scale(1, ry / rx);
+        const g = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
+        g.addColorStop(0, rgba(baseRgb, alpha));
+        g.addColorStop(1, rgba(baseRgb, 0));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawLanterns() {
+    for (const lt of lanterns) {
+      const a = lt.alpha;
+      const w = 16 * lt.scale;
+      const h = 23 * lt.scale;
+
+      ctx.save();
+      ctx.globalAlpha = a;
+
+      // Aura lentera
+      const halo = ctx.createRadialGradient(lt.x, lt.y, 2, lt.x, lt.y, w * 2.8);
+      halo.addColorStop(0, "rgba(255, 206, 120, 0.48)");
+      halo.addColorStop(1, "rgba(255, 168, 76, 0)");
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(lt.x, lt.y, w * 2.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Badan lentera kertas
+      const bodyGrad = ctx.createLinearGradient(lt.x, lt.y - h / 2, lt.x, lt.y + h / 2);
+      bodyGrad.addColorStop(0, "#ffd485");
+      bodyGrad.addColorStop(0.65, "#f29f46");
+      bodyGrad.addColorStop(1, "#a84e24");
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.moveTo(lt.x - w * 0.45, lt.y - h * 0.45);
+      ctx.quadraticCurveTo(lt.x, lt.y - h * 0.56, lt.x + w * 0.45, lt.y - h * 0.45);
+      ctx.lineTo(lt.x + w * 0.34, lt.y + h * 0.45);
+      ctx.lineTo(lt.x - w * 0.34, lt.y + h * 0.45);
+      ctx.closePath();
+      ctx.fill();
+
+      // Api kecil di dasar lentera
+      ctx.fillStyle = "#fff8dc";
+      ctx.beginPath();
+      ctx.arc(lt.x, lt.y + h * 0.34, 2.2 * lt.scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawHillsAndShoreline(s) {
+    const farColor = lerpHex("#0b1824", "#455c6e", s.daylight);
+    const nearColor = lerpHex("#07121a", "#263b42", s.daylight);
+
+    // Bukit jauh
+    ctx.fillStyle = farColor;
+    ctx.beginPath();
+    ctx.moveTo(0, waterY + 2);
+    for (let x = 0; x <= viewW + 40; x += 40) {
+      const u = x / viewW;
+      const hill =
+        Math.sin(u * Math.PI * 2.2 + 0.4) * 16 +
+        Math.cos(u * Math.PI * 5.1) * 7 +
+        20;
+      ctx.lineTo(x, waterY - Math.max(4, hill));
+    }
+    ctx.lineTo(viewW, waterY + 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Siluet daratan tepi danau
+    ctx.fillStyle = nearColor;
+    ctx.beginPath();
+    ctx.moveTo(0, waterY + 2);
+    for (let x = 0; x <= viewW + 32; x += 32) {
+      const u = x / viewW;
+      const ridge =
+        Math.sin(u * Math.PI * 3.1 + 1.9) * 8 +
+        Math.cos(u * Math.PI * 7.2) * 3.5 +
+        9;
+      ctx.lineTo(x, waterY - Math.max(2, ridge));
+    }
+    ctx.lineTo(viewW, waterY + 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lampu tepi kota yang muncul saat senja & malam
+    if (s.daylight < 0.42) {
+      const nightFactor = clamp((0.42 - s.daylight) / 0.42, 0, 1);
+      for (const sl of shorelineLights) {
+        const pulse = reducedMotion ? 1 : 0.65 + 0.35 * Math.sin(sceneClockSec * 2 + sl.phase);
+        const alpha = nightFactor * 0.72 * pulse;
+        const lx = sl.u * viewW;
+        const ly = waterY + sl.dy;
+        ctx.fillStyle =
+          sl.warmth > 0.3
+            ? `rgba(255, 214, 140, ${alpha.toFixed(3)})`
+            : `rgba(190, 224, 240, ${(alpha * 0.85).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(lx, ly, sl.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function drawWater(s) {
+    const waterH = viewH - waterY;
+    const wTop = lerpHex(s.horizon, "#091820", 0.38);
+    const wBot = lerpHex(s.top, "#040b10", 0.52);
+
+    const wGrad = ctx.createLinearGradient(0, waterY, 0, viewH);
+    wGrad.addColorStop(0, wTop);
+    wGrad.addColorStop(1, wBot);
+    ctx.fillStyle = wGrad;
+    ctx.fillRect(0, waterY, viewW, waterH);
+
+    // Refleksi matahari/bulan di permukaan air
+    const reflSource = sunGeom.visible
+      ? { x: sunGeom.x, alpha: s.sunAlpha * 0.34, color: "255, 224, 152", width: 32 }
+      : moonGeom.visible
+        ? { x: moonGeom.x, alpha: s.moonAlpha * 0.26, color: "212, 228, 255", width: 22 }
+        : null;
+
+    if (reflSource && reflSource.alpha > 0.02) {
+      const strips = 18;
+      for (let i = 0; i < strips; i++) {
+        const p = i / strips;
+        const sy = waterY + 6 + p * (waterH - 12);
+        const wave = Math.sin(sceneClockSec * 1.9 + i * 0.8) * (4 + p * 8);
+        const sw = reflSource.width * (0.45 + p * 1.4) * (0.7 + 0.3 * Math.cos(sceneClockSec + i));
+        const a = reflSource.alpha * (1 - p * 0.65);
+        ctx.fillStyle = `rgba(${reflSource.color}, ${a.toFixed(3)})`;
+        ctx.fillRect(reflSource.x - sw / 2 + wave, sy, sw, 2.2);
+      }
+    }
+
+    // Refleksi lentera di air
+    for (const lt of lanterns) {
+      const dist = clamp(1 - (waterY - lt.y) / (waterY * 0.9), 0.08, 0.75);
+      const wave = Math.sin(sceneClockSec * 2.4 + lt.swayPhase) * 5;
+      const ry = waterY + 12 + (waterY - lt.y) * 0.18;
+      if (ry > viewH - 6) continue;
+      ctx.fillStyle = `rgba(255, 198, 114, ${(lt.alpha * dist * 0.35).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(lt.x + wave, ry, 10 * lt.scale, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Garis riak ambient horizontal lembut
+    const shimmerAlpha = 0.045 + s.daylight * 0.04;
+    const lineCount = 14;
+    ctx.lineWidth = 1;
+    for (let i = 0; i < lineCount; i++) {
+      const p = (i + 0.5) / lineCount;
+      const y = waterY + p * waterH;
+      const xShift = Math.sin(sceneClockSec * (0.7 + s.windFactor * 1.5) + i * 1.7) * 28;
+      const x = ((i * 173) % viewW) + xShift;
+      const len = 32 + (i % 4) * 22;
+      ctx.strokeStyle = `rgba(246, 239, 226, ${(shimmerAlpha * (1 - p * 0.55)).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y);
+      ctx.stroke();
+    }
+
+    // Riak air interaktif & tetes hujan
+    for (const rp of ripples) {
+      const progress = rp.r / rp.maxR;
+      const alpha = rp.alpha * (1 - progress);
+      if (alpha <= 0.01) continue;
+      ctx.strokeStyle = rp.isGold
+        ? `rgba(236, 204, 134, ${alpha.toFixed(3)})`
+        : `rgba(214, 235, 245, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = rp.isGold ? 1.6 : 1.1;
+      ctx.beginPath();
+      ctx.ellipse(rp.x, rp.y, rp.r, rp.r * 0.34, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  function drawPierAndCat(s) {
+    const px = catGeom.pierX;
+    const py = catGeom.pierY;
+    const sc = catGeom.scale;
+    const plankColor = lerpHex("#152024", "#3d332a", s.daylight);
+    const postColor = lerpHex("#0b1215", "#27201a", s.daylight);
+
+    // Dermaga kayu di sisi kanan
+    ctx.save();
+    ctx.fillStyle = postColor;
+    ctx.fillRect(px - 44 * sc, py + 4, 7 * sc, 28 * sc);
+    ctx.fillRect(px + 22 * sc, py + 4, 7 * sc, 24 * sc);
+
+    ctx.fillStyle = plankColor;
+    ctx.beginPath();
+    ctx.roundRect(px - 56 * sc, py - 2, viewW - (px - 56 * sc) + 12, 9 * sc, 3);
+    ctx.fill();
+
+    // Siluet kucing duduk di tepi dermaga
+    const cx = catGeom.x;
+    const cy = catGeom.y;
+    const isHappy = sceneClockSec < catState.happyUntil;
+    const bob = isHappy ? Math.sin(sceneClockSec * 14) * 1.4 : 0;
+
+    // Ekor melengkung halus
+    const tailWag = Math.sin(catState.tailPhase) * (isHappy ? 9 : 4.5);
+    ctx.strokeStyle = "#0a1216";
+    ctx.lineWidth = 4.2 * sc;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx + 9 * sc, cy + 16 * sc);
+    ctx.quadraticCurveTo(
+      cx + 26 * sc,
+      cy + 14 * sc + tailWag * 0.4,
+      cx + 23 * sc + tailWag * 0.45,
+      cy - 1 * sc
+    );
+    ctx.stroke();
+
+    // Badan duduk
+    ctx.fillStyle = "#0a1216";
+    ctx.beginPath();
+    ctx.ellipse(cx + 1 * sc, cy + 9 * sc + bob * 0.4, 11.5 * sc, 13 * sc, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Kepala
+    const headX = cx - 2 * sc;
+    const headY = cy - 6 * sc + bob;
+    ctx.beginPath();
+    ctx.arc(headX, headY, 9.2 * sc, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Telinga kiri & kanan
+    ctx.beginPath();
+    ctx.moveTo(headX - 8.5 * sc, headY - 3 * sc);
+    ctx.lineTo(headX - 10.5 * sc, headY - 14.5 * sc);
+    ctx.lineTo(headX - 1.5 * sc, headY - 8.5 * sc);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(headX + 8.5 * sc, headY - 3 * sc);
+    ctx.lineTo(headX + 10.5 * sc, headY - 14.5 * sc);
+    ctx.lineTo(headX + 1.5 * sc, headY - 8.5 * sc);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mata mengikuti pointer pelan + kedipan
+    const blinking = sceneClockSec < catState.blinkUntil;
+    const lookDx = clamp((pointer.x - headX) / 260, -1.4, 1.4);
+    const lookDy = clamp((pointer.y - headY) / 260, -1, 1);
+
+    ctx.strokeStyle = "#f4cf7a";
+    ctx.fillStyle = "#f4cf7a";
+    ctx.lineWidth = 1.4 * sc;
+    if (isHappy) {
+      // Mata melengkung senang (^ ^)
+      [-3.4, 3.4].forEach((ox) => {
+        ctx.beginPath();
+        ctx.arc(headX + ox * sc, headY + 0.5 * sc, 2.1 * sc, Math.PI, 0);
+        ctx.stroke();
+      });
+    } else if (blinking) {
+      [-3.4, 3.4].forEach((ox) => {
+        ctx.beginPath();
+        ctx.moveTo(headX + (ox - 1.8) * sc, headY);
+        ctx.lineTo(headX + (ox + 1.8) * sc, headY);
+        ctx.stroke();
+      });
+    } else {
+      [-3.4, 3.4].forEach((ox) => {
+        ctx.beginPath();
+        ctx.arc(headX + ox * sc + lookDx, headY + lookDy, 1.65 * sc, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    // Gelembung sapaan singkat di atas kucing
+    if (catState.bubbleText && sceneClockSec < catState.bubbleUntil) {
+      const remain = clamp((catState.bubbleUntil - sceneClockSec) / 0.5, 0, 1);
+      ctx.globalAlpha = remain;
+      ctx.font = `500 12px "Poppins", sans-serif`;
+      const tw = ctx.measureText(catState.bubbleText).width;
+      const bw = tw + 20;
+      const bh = 26;
+      const bx = clamp(cx - bw / 2, 12, viewW - bw - 12);
+      const by = cy - 46 * sc;
+
+      ctx.fillStyle = "rgba(10, 22, 27, 0.78)";
+      ctx.strokeStyle = "rgba(226, 194, 120, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 13);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f6efe2";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(catState.bubbleText, bx + bw / 2, by + bh / 2 + 0.5);
+    }
+    ctx.restore();
+  }
+
+  function drawFirefliesAndParticles(s) {
+    const moteAlphaBase = s.isNight ? 0.85 : 0.42;
+    for (const f of fireflies) {
+      const pulse = reducedMotion ? 0.75 : 0.45 + 0.55 * Math.sin(sceneClockSec * 2.3 + f.phase);
+      const a = moteAlphaBase * pulse * clamp(1 - s.rainIntensity * 0.75, 0.15, 1);
+      const color = f.warm ? "255, 226, 148" : "180, 232, 226";
+
+      const g = ctx.createRadialGradient(f.x, f.y, 0.3, f.x, f.y, f.r * 4);
+      g.addColorStop(0, `rgba(${color}, ${a.toFixed(3)})`);
+      g.addColorStop(1, `rgba(${color}, 0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r * 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (const sp of sparks) {
+      const p = sp.life / sp.maxLife;
+      const a = (1 - p) * 0.92;
+      ctx.fillStyle = rgba(sp.rgb, a);
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.r * (1 - p * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawRain(s) {
+    if (s.rainIntensity <= 0.02 || raindrops.length === 0) return;
+    const windX = -(55 + s.rainIntensity * 95 + s.windFactor * 110 + pointer.windBoost * 90);
+    const rainColor =
+      s.daylight > 0.55 ? "214, 230, 246" : s.daylight > 0.2 ? "222, 206, 202" : "158, 184, 218";
+
+    ctx.lineCap = "round";
+    for (const d of raindrops) {
+      const slant = (windX * d.len) / Math.max(200, d.speed);
+      ctx.strokeStyle = `rgba(${rainColor}, ${d.alpha.toFixed(3)})`;
+      ctx.lineWidth = 0.7 + d.depth * (0.45 + s.rainIntensity * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(d.x, d.y);
+      ctx.lineTo(d.x + slant, d.y + d.len);
+      ctx.stroke();
+    }
+  }
+
+  function updateSimulation(dt) {
+    const s = activeScene || computeActiveSnapshot();
+    sceneClockSec += dt;
+
+    sunPulse = Math.max(0, sunPulse - dt * 1.4);
+    moonPulse = Math.max(0, moonPulse - dt * 1.4);
+    pointer.windBoost *= Math.pow(0.08, dt);
+
+    // Kilat petir lembut saat badai
+    if (!reducedMotion && s.isStorm) {
+      if (sceneClockSec >= nextLightningAt) {
+        lightningAlpha = 0.85;
+        nextLightningAt = sceneClockSec + 4.5 + Math.random() * 6.5;
+        playThunderRumble();
+      }
+      lightningAlpha = Math.max(0, lightningAlpha - dt * 2.8);
+    } else {
+      lightningAlpha = 0;
+    }
+
+    // Ekor & kedipan kucing
+    catState.tailPhase += dt * (sceneClockSec < catState.happyUntil ? 5.2 : 1.9);
+    if (sceneClockSec >= catState.nextBlinkAt) {
+      catState.blinkUntil = sceneClockSec + 0.14;
+      catState.nextBlinkAt = sceneClockSec + 3 + Math.random() * 4;
+    }
+
+    // Gerak awan
+    const cloudDrift = 1 + s.windFactor * 2.2 + Math.abs(pointer.windBoost) * 1.4;
+    for (const c of clouds) {
+      c.x += (c.speed * cloudDrift + pointer.windBoost * 35) * dt;
+      if (c.x > viewW + 180) c.x = -180;
+      if (c.x < -190) c.x = viewW + 170;
+    }
+
+    // Lentera mengapung ke langit
+    for (let i = lanterns.length - 1; i >= 0; i--) {
+      const lt = lanterns[i];
+      lt.alpha = Math.min(1, lt.alpha + dt * 1.6);
+      lt.y -= lt.vy * dt;
+      lt.x +=
+        (Math.sin(sceneClockSec * 1.3 + lt.swayPhase) * lt.swayAmp +
+          s.windFactor * 24 +
+          pointer.windBoost * 28) *
+        dt;
+      if (lt.y < -60) lanterns.splice(i, 1);
+    }
+
+    // Bintang jatuh
+    for (let i = shootingStars.length - 1; i >= 0; i--) {
+      const sh = shootingStars[i];
+      sh.life += dt;
+      sh.x += sh.vx * dt;
+      sh.y += sh.vy * dt;
+      if (sh.life >= sh.maxLife) shootingStars.splice(i, 1);
+    }
+
+    // Kunang-kunang tertarik perlahan ke kursor atau terpencar saat usapan cepat
+    const pointerSpeed = Math.hypot(pointer.vx, pointer.vy);
+    for (const f of fireflies) {
+      f.x += (f.vx + s.windFactor * 14) * dt;
+      f.y += (f.vy + Math.sin(sceneClockSec * 1.4 + f.phase) * 7) * dt;
+
+      if (pointer.active) {
+        const dx = pointer.x - f.x;
+        const dy = pointer.y - f.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 12 && dist < 210) {
+          if (pointerSpeed > 420) {
+            f.x -= (dx / dist) * 58 * dt;
+            f.y -= (dy / dist) * 58 * dt;
+          } else {
+            f.x += (dx / dist) * 24 * dt;
+            f.y += (dy / dist) * 24 * dt;
+          }
+        }
+      }
+
+      if (f.x < -20) f.x = viewW + 20;
+      if (f.x > viewW + 20) f.x = -20;
+      if (f.y < 30) f.y = waterY - 24;
+      if (f.y > waterY - 12) f.y = 42;
+    }
+
+    // Partikel percikan
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const sp = sparks[i];
+      sp.life += dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.vy += 18 * dt;
+      if (sp.life >= sp.maxLife) sparks.splice(i, 1);
+    }
+
+    // Riak air
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const rp = ripples[i];
+      rp.r += rp.speed * dt;
+      if (rp.r >= rp.maxR) ripples.splice(i, 1);
+    }
+
+    // Tetes hujan menyentuh air memunculkan riak halus
+    if (s.rainIntensity > 0.02 && raindrops.length > 0) {
+      const windX = -(55 + s.rainIntensity * 95 + s.windFactor * 110 + pointer.windBoost * 90);
+      for (const d of raindrops) {
+        d.x += windX * d.depth * dt;
+        d.y += d.speed * dt;
+        if (d.y >= waterY + d.depth * 14) {
+          if (Math.random() < 0.22 && ripples.length < 48) {
+            ripples.push({
+              x: d.x,
+              y: waterY + 4 + Math.random() * Math.max(12, (viewH - waterY) * 0.45),
+              r: 2,
+              maxR: 12 + s.rainIntensity * 14,
+              speed: 26 + s.rainIntensity * 18,
+              alpha: 0.22 + s.rainIntensity * 0.2,
+              isGold: false,
+            });
+          }
+          Object.assign(d, makeRaindrop(false));
+        } else if (d.x < -80) {
+          Object.assign(d, makeRaindrop(false));
+        }
+      }
+    }
+
+    pointer.vx *= 0.82;
+    pointer.vy *= 0.82;
+  }
+
+  function renderFrame(dt) {
+    if (!activeScene) activeScene = computeActiveSnapshot();
+    if (dt > 0) updateSimulation(dt);
+
+    ctx.clearRect(0, 0, viewW, viewH);
+    drawSkyAndAtmosphere(activeScene);
+    drawStarsAndShootingStars(activeScene);
+    drawCelestials(activeScene);
+    drawClouds(activeScene);
+    drawLanterns();
+    drawHillsAndShoreline(activeScene);
+    drawWater(activeScene);
+    drawPierAndCat(activeScene);
+    drawFirefliesAndParticles(activeScene);
+    drawRain(activeScene);
+  }
+
+  function syncAnimationLoop() {
+    const shouldAnimate = !reducedMotion && !document.hidden;
+    if (!shouldAnimate) {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      renderFrame(0);
+      return;
+    }
+
+    if (rafId === null) {
+      lastFrameNow = performance.now();
+      const tick = (now) => {
+        const dt = clamp((now - lastFrameNow) / 1000, 0.001, 0.05);
+        lastFrameNow = now;
+        renderFrame(dt);
+        if (!reducedMotion && !document.hidden) {
+          rafId = requestAnimationFrame(tick);
+        } else {
+          rafId = null;
+        }
+      };
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  /* ---------------- Hit Testing & Event Interaksi ---------------- */
+
+  function isOverCat(x, y) {
+    const hitR = 36 * catGeom.scale;
+    return Math.hypot(x - catGeom.x, y - catGeom.y) <= hitR;
+  }
+
+  function isOverSun(x, y) {
+    return sunGeom.visible && Math.hypot(x - sunGeom.x, y - sunGeom.y) <= sunGeom.r;
+  }
+
+  function isOverMoon(x, y) {
+    return moonGeom.visible && Math.hypot(x - moonGeom.x, y - moonGeom.y) <= moonGeom.r;
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    const x = e.clientX;
+    const y = e.clientY;
+    pointer.x = x;
+    pointer.y = y;
+    pointer.lastX = x;
+    pointer.lastY = y;
+    pointer.active = true;
+    pointer.down = true;
+
+    if (isOverCat(x, y)) {
+      petCat();
+      return;
+    }
+
+    if (isOverSun(x, y)) {
+      sunPulse = 1;
+      spawnSparkBurst(sunGeom.x, sunGeom.y, 16, "#ffe6a3");
+      playCelestialChord();
+      recordInteraction();
+      if (reducedMotion) renderFrame(0);
+      return;
+    }
+
+    if (isOverMoon(x, y)) {
+      moonPulse = 1;
+      spawnSparkBurst(moonGeom.x, moonGeom.y, 14, "#dce8ff");
+      playCelestialChord();
+      recordInteraction();
+      if (reducedMotion) renderFrame(0);
+      return;
+    }
+
+    if (y >= waterY) {
+      spawnRipple(x, y, 0.95, true);
+      spawnSparkBurst(x, y, 7, "#cfe8f2");
+      playWaterDrop(x);
+      recordInteraction();
+      if (reducedMotion) renderFrame(0);
+      return;
+    }
+
+    // Ketuk ganda pada langit juga melepaskan lentera di posisi sentuhan
+    const now = performance.now();
+    const isDoubleTap =
+      now - lastTap.time < 320 && Math.hypot(x - lastTap.x, y - lastTap.y) < 36;
+    lastTap = { time: now, x, y };
+
+    if (isDoubleTap) {
+      releaseLantern(x, y, true);
+    } else {
+      triggerSkyChimeAt(x, y, true);
+    }
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const x = e.clientX;
+    const y = e.clientY;
+    const dx = x - pointer.lastX;
+    const dy = y - pointer.lastY;
+    pointer.vx = dx * 32;
+    pointer.vy = dy * 32;
+    pointer.lastX = x;
+    pointer.lastY = y;
+    pointer.x = x;
+    pointer.y = y;
+    pointer.active = true;
+
+    const overInteractive = isOverCat(x, y) || isOverSun(x, y) || isOverMoon(x, y);
+    canvas.style.cursor = overInteractive ? "pointer" : "crosshair";
+
+    if (!pointer.down) return;
+
+    const now = performance.now();
+    pointer.windBoost = clamp(pointer.windBoost + dx * 0.015, -1.6, 1.6);
+
+    if (y >= waterY) {
+      if (now - pointer.lastWakeAt > 65) {
+        pointer.lastWakeAt = now;
+        spawnRipple(x, y, 0.45, false);
+      }
+      return;
+    }
+
+    if (now - pointer.lastTrailAt > 24 && !reducedMotion) {
+      pointer.lastTrailAt = now;
+      spawnTrailSpark(x, y, [244, 214, 140]);
+    }
+
+    // Usapan cepat di langit memicu bintang jatuh mengikuti arah gerakan
+    const dist = Math.hypot(dx, dy);
+    if (dist > 28 && y < waterY * 0.65 && now - pointer.lastSwipeStarAt > 600) {
+      pointer.lastSwipeStarAt = now;
+      const speed = Math.max(260, Math.min(540, dist * 14));
+      const ang = Math.atan2(dy, dx);
+      launchShootingStar(x, y, Math.cos(ang) * speed, Math.sin(ang) * speed, true);
+    }
+  });
+
+  function releasePointer() {
+    pointer.down = false;
+  }
+
+  window.addEventListener("pointerup", releasePointer);
+  window.addEventListener("pointercancel", releasePointer);
+
+  /* ---------------- Kontrol UI & Pintasan Keyboard ---------------- */
+
+  soundToggleBtn.addEventListener("click", toggleSound);
+
+  function setZenMode(nextZen) {
+    isZen = nextZen;
+    document.body.classList.toggle("is-zen", isZen);
+    zenToggleBtn.setAttribute("aria-pressed", String(isZen));
+    zenToggleBtn.classList.toggle("is-active", isZen);
+    zenToggleBtn.setAttribute(
+      "aria-label",
+      isZen ? "Tampilkan antarmuka kembali" : "Sembunyikan antarmuka"
+    );
+    const txt = zenToggleBtn.querySelector(".hud-pill-text");
+    if (txt) txt.textContent = isZen ? "Tampilkan" : "Zen";
+    if (isZen && !envDrawer.hidden) {
+      envDrawer.hidden = true;
+      drawerToggleBtn.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  zenToggleBtn.addEventListener("click", () => setZenMode(!isZen));
+
+  lanternBtn.addEventListener("click", () => {
+    releaseLantern(undefined, undefined, true);
+  });
+
+  starBtn.addEventListener("click", () => {
+    launchShootingStar(undefined, undefined, undefined, undefined, true);
+  });
+
+  catBtn.addEventListener("click", petCat);
+
+  drawerToggleBtn.addEventListener("click", () => {
+    const nextOpen = envDrawer.hidden;
+    envDrawer.hidden = !nextOpen;
+    drawerToggleBtn.setAttribute("aria-expanded", String(nextOpen));
+  });
+
+  liveResetBtn.addEventListener("click", () => {
+    env.isLiveTime = true;
+    const clk = getKarawangClock();
+    env.simQuarter = clk.hours * 4 + Math.floor(clk.minutes / 15);
+    timeSlider.value = String(env.simQuarter);
+    syncEnvironmentUI();
+  });
+
+  timeSlider.addEventListener("input", (e) => {
+    env.isLiveTime = false;
+    env.simQuarter = clamp(parseInt(e.target.value, 10) || 0, 0, 95);
+    syncEnvironmentUI();
+  });
+
+  function setWeatherPreset(preset) {
+    env.weatherPreset = WEATHER_PRESETS.includes(preset) ? preset : "live";
+    presetBtns.forEach((btn) => {
+      const active = btn.dataset.weather === env.weatherPreset;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    syncEnvironmentUI();
+  }
+
+  presetBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setWeatherPreset(btn.dataset.weather);
+    });
+  });
+
+  windSlider.addEventListener("input", (e) => {
+    env.windOverride = clamp(parseInt(e.target.value, 10) || 0, 0, 100);
+    syncEnvironmentUI();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target instanceof Element && e.target.matches("input, textarea, select")) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    const key = e.key.toLowerCase();
+    if (key in KEY_CHIME_MAP) {
+      const idx = KEY_CHIME_MAP[key];
+      const x = viewW * (0.12 + (idx / 7) * 0.76);
+      const y = viewH * (0.3 + Math.sin(idx * 0.9) * 0.12);
+      triggerSkyChimeAt(x, y, true);
+      return;
+    }
+
+    if (key === "l") {
+      releaseLantern(undefined, undefined, true);
+    } else if (key === "c") {
+      petCat();
+    } else if (key === "r") {
+      const nextIdx = (WEATHER_PRESETS.indexOf(env.weatherPreset) + 1) % WEATHER_PRESETS.length;
+      setWeatherPreset(WEATHER_PRESETS[nextIdx]);
+    } else if (key === "m") {
+      toggleSound();
+    } else if (key === "h") {
+      setZenMode(!isZen);
+    } else if (e.key === "Escape") {
+      if (isZen) setZenMode(false);
+      else if (!envDrawer.hidden) {
+        envDrawer.hidden = true;
+        drawerToggleBtn.setAttribute("aria-expanded", "false");
+      }
+    } else if (e.code === "Space") {
+      if (e.target instanceof Element && e.target.closest("button, a")) return;
+      e.preventDefault();
+      launchShootingStar(undefined, undefined, undefined, undefined, true);
+    }
+  });
+
+  /* ---------------- Siklus Hidup Halaman ---------------- */
+
+  window.addEventListener("resize", () => {
+    updateLayoutGeometry();
+    renderFrame(0);
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (audioCtx) {
+      if (document.hidden && audioCtx.state === "running") {
+        audioCtx.suspend().catch(() => {});
+      } else if (!document.hidden && soundEnabled && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+    syncAudioAmbience();
+    syncAnimationLoop();
+  });
+
+  motionQuery.addEventListener("change", (e) => {
+    reducedMotion = e.matches;
+    syncAnimationLoop();
+  });
+
+  // Inisialisasi awal
+  updateLayoutGeometry();
+  const initialClk = getKarawangClock();
+  env.simQuarter = initialClk.hours * 4 + Math.floor(initialClk.minutes / 15);
+  timeSlider.value = String(env.simQuarter);
+  updateSoundButtonUI();
+  syncEnvironmentUI();
+  preloadCatBytes();
+  syncAnimationLoop();
+
+  refreshKarawangWeather().catch(() => {
+    env.offline = true;
+    syncEnvironmentUI();
+  });
+
+  setInterval(() => {
+    if (env.isLiveTime) syncEnvironmentUI();
+  }, 1000);
+
+  setInterval(() => {
+    refreshKarawangWeather().catch(() => {});
+  }, WEATHER_REFRESH_MS);
+})();
