@@ -1,14 +1,14 @@
 # Piscok
 
-Halaman interaksi langsung satu layar bertema langit, permukaan air, cuaca, dan waktu nyata **Karawang** & **Jebres, Surakarta** dengan gerbang PIN 4 digit, musik adaptif bertransisi halus, pengatur waktu **Fokus Pomodoro**, serta katalog mini game.
+Halaman interaksi langsung satu layar bertema langit, permukaan air, cuaca, dan waktu nyata **Kalangsari, Rengasdengklok, Karawang** & **Jebres, Surakarta** dengan gerbang PIN 4 digit, musik adaptif bertransisi halus, pengatur waktu **Fokus Pomodoro**, serta katalog mini game.
 
 ## Halaman & Berkas
 
 | File | Isi |
 | --- | --- |
-| `index.html` | Halaman utama **Piscok**: gerbang PIN tanggal lahir, kanvas penuh layar, jam & cuaca live Karawang / Jebres, kontrol suasana, musik adaptif, dan panel Pomodoro. |
+| `index.html` | Halaman utama **Piscok**: gerbang PIN tanggal lahir, kanvas penuh layar, jam & cuaca live Kalangsari, Rengasdengklok / Jebres, kontrol suasana, musik adaptif, dan panel Pomodoro. |
 | `live.css` | Tata letak penuh layar, kaca adaptif siang–malam, gerbang PIN, dock & laci suasana, panel Pomodoro, tombol Zen di ujung kanan atas, dan responsif mobile. |
-| `live.js` | Logika PIN 4 digit, dual-lokasi Open-Meteo (`Karawang` default + `Jebres, Surakarta`), penjadwal lagu 4-track dengan fade-in/fade-out/crossfade halus, kanvas interaktif, dan Pomodoro timer. |
+| `live.js` | Logika PIN 4 digit, dual-lokasi Open-Meteo (`Kalangsari, Rengasdengklok, Karawang` default + `Jebres, Surakarta`), penjadwal lagu 4-track dengan fade-in/fade-out/crossfade halus, kanvas interaktif, dan Pomodoro timer. |
 | `dashboard.html` | Katalog mini game & fitur fokus (**Nocturne Keys** & **Fokus Pomodoro**). |
 | `nocturne-keys.html` | Halaman permainan ritme 4-jalur **Nocturne Keys**. |
 | `dashboard.css` | Tema katalog & kabinet game. |
@@ -26,7 +26,7 @@ Buka `http://localhost:8000/`. Jangan buka lewat `file://` karena audio, Service
 ## Fitur & Interaksi (`index.html`)
 
 - **PIN (4 digit)** — masukkan tanggal dan bulan lahir (`2404`) untuk membuka halaman utama, atau gunakan pintasan ke `dashboard.html` tanpa PIN.
-- **Dual Lokasi Live** — default **Karawang**, dapat diganti langsung ke **Jebres, Surakarta** lewat tombol lokasi di pojok kiri atas atau dari laci **Suasana**.
+- **Dual Lokasi Live** — default **Kalangsari, Rengasdengklok, Karawang**, dapat diganti langsung ke **Jebres, Surakarta** lewat tombol lokasi di pojok kiri atas atau dari laci **Suasana**.
 - **Suara & Musik Adaptif (Default ON, Fade Halus)**:
   - **Dropdown Suara & Volume**: tombol suara membuka dropdown berisi sakelar **Hidup/Mati** dan slider **Volume (0–100%)**.
   - **Posisi lagu terjaga**: mematikan lalu menyalakan kembali suara melanjutkan lagu dari detik terakhir tanpa mengulang dari awal.

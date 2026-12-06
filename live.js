@@ -10,10 +10,10 @@
   const LOCATIONS = {
     karawang: {
       id: "karawang",
-      lat: -6.30525,
-      lon: 107.3197,
-      city: "Karawang",
-      shortCity: "Karawang",
+      lat: -6.2192,
+      lon: 107.2919,
+      city: "Kalangsari, Rengasdengklok, Karawang",
+      shortCity: "Kalangsari",
     },
     jebres: {
       id: "jebres",
@@ -668,6 +668,7 @@
 
       const locText = locW.offline ? `${loc.city} · Lokal` : loc.city;
       weatherLocEl.textContent = locText;
+      if (locQuickToggle) locQuickToggle.title = `${loc.city} — klik untuk ganti lokasi`;
       if (pinLocEl) pinLocEl.textContent = locText;
       weatherTempEl.textContent = typeof s.tempC === "number" ? `${Math.round(s.tempC)}°C` : "--°C";
 

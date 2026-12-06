@@ -6,7 +6,7 @@
     <title>Piscok — Live Interactive Scene</title>
     <meta
       name="description"
-      content="Piscok: pemandangan langit dan cuaca live Karawang serta Jebres, Surakarta dengan interaksi langsung, musik adaptif halus, dan pengatur waktu fokus Pomodoro."
+      content="Piscok: pemandangan langit dan cuaca live Kalangsari, Rengasdengklok, Karawang serta Jebres, Surakarta dengan interaksi langsung, musik adaptif halus, dan pengatur waktu fokus Pomodoro."
     />
     <meta id="meta-theme-color" name="theme-color" content="#0d1f21" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -17,7 +17,7 @@
       crossorigin="anonymous"
     />
     <link rel="prefetch" href="dashboard.html" as="document" />
-    <link rel="stylesheet" href="live.css?v=4" />
+    <link rel="stylesheet" href="live.css?v=5" />
     <script type="speculationrules">
       {
         "prefetch": [
@@ -54,10 +54,10 @@
               type="button"
               id="locQuickToggle"
               class="loc-toggle-btn"
-              aria-label="Ganti lokasi langit antara Karawang dan Jebres, Surakarta"
-              title="Klik untuk ganti lokasi"
+              aria-label="Ganti lokasi langit antara Kalangsari, Rengasdengklok, Karawang dan Jebres, Surakarta"
+              title="Kalangsari, Rengasdengklok, Karawang — klik untuk ganti lokasi"
             >
-              <span id="weatherLoc">Karawang</span>
+              <span id="weatherLoc">Kalangsari, Rengasdengklok, Karawang</span>
               <svg class="loc-swap-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13" />
               </svg>
@@ -160,7 +160,7 @@
           <time id="liveClock" class="hero-clock">--:--</time>
           <span id="tzBadge" class="hero-tz">WIB</span>
         </div>
-        <p id="weatherLine" class="hero-weather">Memuat cuaca Karawang...</p>
+        <p id="weatherLine" class="hero-weather">Memuat cuaca Kalangsari, Rengasdengklok...</p>
         <p id="nowPlayingLine" class="hero-track" hidden>
           <svg class="track-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M9 18V5l12-2v13" />
@@ -211,7 +211,7 @@
           <div class="drawer-row drawer-row--presets">
             <span class="drawer-label">Lokasi</span>
             <div class="loc-group" role="group" aria-label="Pilih lokasi langit dan cuaca">
-              <button type="button" class="loc-btn is-active" data-location="karawang" aria-pressed="true">Karawang</button>
+              <button type="button" class="loc-btn is-active" data-location="karawang" aria-pressed="true">Kalangsari, Rengasdengklok, Karawang</button>
               <button type="button" class="loc-btn" data-location="jebres" aria-pressed="false">Jebres, Surakarta</button>
             </div>
           </div>
@@ -342,7 +342,7 @@
       <div id="pinGate" class="pin-gate" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
         <div class="pin-card" id="pinCard">
           <div class="pin-meta">
-            <span id="pinLoc">Karawang</span>
+            <span id="pinLoc">Kalangsari, Rengasdengklok, Karawang</span>
             <span class="status-sep" aria-hidden="true">&middot;</span>
             <time id="pinClock">--:--</time>
             <span id="pinTz">WIB</span>
@@ -376,7 +376,7 @@
       <div id="liveAnnouncer" class="visually-hidden" aria-live="polite"></div>
     </div>
 
-    <script defer src="live.js?v=6"></script>
+    <script defer src="live.js?v=7"></script>
     <script defer src="sw-register.js?v=1"></script>
   </body>
 </html>
