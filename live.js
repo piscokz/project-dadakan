@@ -7,10 +7,64 @@
   "use strict";
 
   const PW = "2404";
-  const KARAWANG = { lat: -6.30525, lon: 107.3197, city: "Karawang" };
+  const LOCATIONS = {
+    karawang: {
+      id: "karawang",
+      lat: -6.30525,
+      lon: 107.3197,
+      city: "Karawang",
+      shortCity: "Karawang",
+    },
+    jebres: {
+      id: "jebres",
+      lat: -7.5594,
+      lon: 110.8565,
+      city: "Jebres, Surakarta",
+      shortCity: "Jebres",
+    },
+  };
   const DEFAULT_UTC_OFFSET = 7 * 3600; // WIB (UTC+7)
   const WEATHER_REFRESH_MS = 10 * 60 * 1000;
   const CAT_SFX_PATHS = ["cat-1.mp3", "cat-2.mp3", "cat-3.mp3"];
+
+  const MUSIC_TRACKS = {
+    birthdayHe: {
+      id: "birthdayHe",
+      src: "moon_halo.flac",
+      title: "Moon Halo",
+      baseVolume: 0.42,
+    },
+    rainyNight: {
+      id: "rainyNight",
+      src: "cry-cigarettes-after-sex-128-ytshorts.savetube.me.mp3",
+      title: "Cry — Cigarettes After Sex",
+      baseVolume: 0.4,
+    },
+    night: {
+      id: "night",
+      src: "reality-club-anything-you-want-official-lyric-video-128-ytshorts.savetube.me.mp3",
+      title: "Anything You Want — Reality Club",
+      baseVolume: 0.4,
+    },
+    day: {
+      id: "day",
+      src: "hbd.mp3",
+      title: "Morning Melody",
+      baseVolume: 0.36,
+    },
+  };
+
+  const POMO_DURATIONS = {
+    focus: 25 * 60,
+    short: 5 * 60,
+    long: 15 * 60,
+  };
+  const POMO_LABELS = {
+    focus: "Fokus",
+    short: "Istirahat",
+    long: "Istirahat Panjang",
+  };
+
   const PENTATONIC_MIDI = [65, 67, 69, 72, 74, 77, 79, 81, 84, 86]; // F mayor pentatonik
   const KEY_CHIME_MAP = {
     a: 0,
@@ -59,11 +113,14 @@
   const ctx = canvas.getContext("2d");
   const metaThemeColor = document.getElementById("meta-theme-color");
   const modeLabel = document.getElementById("modeLabel");
+  const locQuickToggle = document.getElementById("locQuickToggle");
   const weatherLocEl = document.getElementById("weatherLoc");
   const weatherTempEl = document.getElementById("weatherTemp");
   const liveClockEl = document.getElementById("liveClock");
   const tzBadgeEl = document.getElementById("tzBadge");
   const weatherLineEl = document.getElementById("weatherLine");
+  const nowPlayingLine = document.getElementById("nowPlayingLine");
+  const nowPlayingText = document.getElementById("nowPlayingText");
   const interactHintEl = document.getElementById("interactHint");
   const liveAnnouncer = document.getElementById("liveAnnouncer");
 
@@ -86,8 +143,22 @@
   const lanternBtn = document.getElementById("lanternBtn");
   const starBtn = document.getElementById("starBtn");
   const catBtn = document.getElementById("catBtn");
+  const pomoToggleBtn = document.getElementById("pomoToggleBtn");
+  const pomoPanel = document.getElementById("pomoPanel");
+  const pomoMiniPill = document.getElementById("pomoMiniPill");
+  const pomoMiniPhaseEl = document.getElementById("pomoMiniPhase");
+  const pomoMiniTimeEl = document.getElementById("pomoMiniTime");
+  const pomoModeBtns = Array.from(document.querySelectorAll(".pomo-mode-btn"));
+  const pomoCycleLabel = document.getElementById("pomoCycleLabel");
+  const pomoClockEl = document.getElementById("pomoClock");
+  const pomoProgressFill = document.getElementById("pomoProgressFill");
+  const pomoStartBtn = document.getElementById("pomoStartBtn");
+  const pomoResetBtn = document.getElementById("pomoResetBtn");
+  const pomoSkipBtn = document.getElementById("pomoSkipBtn");
+
   const drawerToggleBtn = document.getElementById("drawerToggleBtn");
   const envDrawer = document.getElementById("envDrawer");
+  const locBtns = Array.from(document.querySelectorAll(".loc-btn"));
   const liveResetBtn = document.getElementById("liveResetBtn");
   const timeSlider = document.getElementById("timeSlider");
   const simTimeLabel = document.getElementById("simTimeLabel");
@@ -98,27 +169,37 @@
   const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   let reducedMotion = motionQuery.matches;
 
-  // State cuaca & waktu Karawang
+  function createEmptyWeather() {
+    return {
+      utcOffsetSeconds: DEFAULT_UTC_OFFSET,
+      tzLabel: "WIB",
+      loaded: false,
+      offline: false,
+      current: {
+        tempC: null,
+        precipMm: 0,
+        rainMm: 0,
+        showersMm: 0,
+        weatherCode: null,
+        cloudPct: 24,
+        windKmh: 8,
+        probPct: null,
+      },
+      hourly: [],
+    };
+  }
+
+  // State cuaca & waktu dual-lokasi (default: Karawang)
   const env = {
-    utcOffsetSeconds: DEFAULT_UTC_OFFSET,
-    tzLabel: "WIB",
+    activeLocationId: "karawang",
+    weatherByLoc: {
+      karawang: createEmptyWeather(),
+      jebres: createEmptyWeather(),
+    },
     isLiveTime: true,
     simQuarter: 48, // 0..95 (step 15 menit)
     weatherPreset: "live",
     windOverride: null, // null = live, 0..100 = override
-    loaded: false,
-    offline: false,
-    current: {
-      tempC: null,
-      precipMm: 0,
-      rainMm: 0,
-      showersMm: 0,
-      weatherCode: null,
-      cloudPct: 24,
-      windKmh: 8,
-      probPct: null,
-    },
-    hourly: [],
   };
 
   // Snapshot scene tersinkron untuk renderer & audio
@@ -186,10 +267,11 @@
   let lastFrameNow = performance.now();
   let sceneClockSec = 0;
 
-  // Audio state
-  let soundEnabled = false;
+  // Audio state (default ON, aktif otomatis saat interaksi pertama)
+  let soundEnabled = true;
   let audioCtx = null;
   let masterGain = null;
+  let musicMasterGain = null;
   let noiseSource = null;
   let rainFilter = null;
   let rainGain = null;
@@ -201,6 +283,38 @@
   let catDecodePromise = null;
   let activeCatSource = null;
   let activeCatGain = null;
+
+  function createMusicDeck(name) {
+    const el = new Audio();
+    el.preload = "metadata";
+    el.loop = false;
+    return {
+      name,
+      el,
+      mediaSource: null,
+      gainNode: null,
+      trackId: null,
+      fadingOutForLoop: false,
+      loopStartedNext: false,
+      pauseTimer: null,
+    };
+  }
+
+  const deckA = createMusicDeck("A");
+  const deckB = createMusicDeck("B");
+  let activeDeck = deckA;
+  let musicMonitorId = null;
+  let currentScheduledTrack = null;
+
+  // State Pomodoro Focus Timer
+  const pomo = {
+    phase: "focus",
+    running: false,
+    remainingSec: POMO_DURATIONS.focus,
+    endTimeMs: 0,
+    completedFocusCount: 0,
+    hasStarted: false,
+  };
 
   /* ---------------- Utilitas ---------------- */
 
@@ -254,12 +368,25 @@
     return `UTC${sign}${Number.isInteger(hours) ? hours : hours.toFixed(1)}`;
   }
 
-  function getKarawangClock() {
-    const shifted = new Date(Date.now() + env.utcOffsetSeconds * 1000);
+  function getActiveLocation() {
+    return LOCATIONS[env.activeLocationId] || LOCATIONS.karawang;
+  }
+
+  function getActiveLocWeather() {
+    return env.weatherByLoc[env.activeLocationId] || env.weatherByLoc.karawang;
+  }
+
+  function getLocationClock(locWeather = getActiveLocWeather()) {
+    const offset = locWeather ? locWeather.utcOffsetSeconds : DEFAULT_UTC_OFFSET;
+    const shifted = new Date(Date.now() + offset * 1000);
+    const month = shifted.getUTCMonth() + 1;
+    const day = shifted.getUTCDate();
     const hours = shifted.getUTCHours();
     const minutes = shifted.getUTCMinutes();
     const seconds = shifted.getUTCSeconds();
     return {
+      month,
+      day,
       hours,
       minutes,
       seconds,
@@ -347,16 +474,17 @@
     return "Kencang";
   }
 
-  /* ---------------- Sinkronisasi Cuaca & Jam Karawang ---------------- */
+  /* ---------------- Sinkronisasi Cuaca & Jam Dual Lokasi ---------------- */
 
   function computeActiveSnapshot() {
-    const clk = getKarawangClock();
+    const locW = getActiveLocWeather();
+    const clk = getLocationClock(locW);
     const hours = env.isLiveTime ? clk.hours : Math.floor(env.simQuarter / 4);
     const minutes = env.isLiveTime ? clk.minutes : (env.simQuarter % 4) * 15;
     const hourFloat = env.isLiveTime ? clk.fractionalHour : env.simQuarter * 0.25;
 
-    const slot = env.hourly[hours] || {};
-    const cur = env.current;
+    const slot = locW.hourly[hours] || {};
+    const cur = locW.current;
 
     let tempC = cur.tempC;
     let precipMm = Math.max(cur.precipMm || 0, cur.rainMm || 0, cur.showersMm || 0);
@@ -367,7 +495,7 @@
     let probPct = cur.probPct ?? slot.probPct ?? null;
     let windKmh = cur.windKmh ?? slot.windKmh ?? 8;
 
-    if (!env.isLiveTime && env.loaded) {
+    if (!env.isLiveTime && locW.loaded) {
       precipMm = slot.precipMm ?? precipMm;
       rainMm = slot.precipMm ?? rainMm;
       showersMm = 0;
@@ -444,6 +572,8 @@
     const moonAlpha = clamp(clearSky.moonAlpha * cloudDim, 0, 1);
 
     return {
+      month: clk.month,
+      day: clk.day,
       hours,
       minutes,
       hourFloat,
@@ -469,26 +599,28 @@
   }
 
   function syncEnvironmentUI() {
+    const loc = getActiveLocation();
+    const locW = getActiveLocWeather();
     activeScene = computeActiveSnapshot();
     const s = activeScene;
 
     const hh = String(s.hours).padStart(2, "0");
     const mm = String(s.minutes).padStart(2, "0");
     const clockStr = `${hh}:${mm}`;
-    const key = `${clockStr}|${env.isLiveTime}|${env.weatherPreset}|${s.windLevel}|${env.loaded}|${env.offline}|${s.tempC}|${s.weatherCode}|${s.probPct}`;
+    const key = `${env.activeLocationId}|${clockStr}|${locW.tzLabel}|${env.isLiveTime}|${env.weatherPreset}|${s.windLevel}|${locW.loaded}|${locW.offline}|${s.tempC}|${s.weatherCode}|${s.probPct}`;
 
     if (key !== clockRenderKey) {
       clockRenderKey = key;
 
       liveClockEl.textContent = clockStr;
       liveClockEl.dateTime = clockStr;
-      tzBadgeEl.textContent = env.tzLabel;
+      tzBadgeEl.textContent = locW.tzLabel;
       simTimeLabel.textContent = clockStr;
       if (pinClockEl) {
         pinClockEl.textContent = clockStr;
         pinClockEl.dateTime = clockStr;
       }
-      if (pinTzEl) pinTzEl.textContent = env.tzLabel;
+      if (pinTzEl) pinTzEl.textContent = locW.tzLabel;
 
       const isSim = !env.isLiveTime || env.weatherPreset !== "live" || env.windOverride !== null;
       modeLabel.textContent = isSim ? "SIMULASI" : "LIVE";
@@ -503,7 +635,7 @@
       }
       windLabel.textContent = describeWind(s.windLevel);
 
-      const locText = env.offline ? `${KARAWANG.city} · Lokal` : KARAWANG.city;
+      const locText = locW.offline ? `${loc.city} · Lokal` : loc.city;
       weatherLocEl.textContent = locText;
       if (pinLocEl) pinLocEl.textContent = locText;
       weatherTempEl.textContent = typeof s.tempC === "number" ? `${Math.round(s.tempC)}°C` : "--°C";
@@ -511,12 +643,12 @@
       let condText = "Langit Lokal";
       if (env.weatherPreset !== "live") {
         condText = `${describeWeatherCode(s.weatherCode, s.probPct)} (Simulasi)`;
-      } else if (env.loaded) {
+      } else if (locW.loaded) {
         condText = describeWeatherCode(s.weatherCode, s.probPct);
       } else if (s.daylight >= 0.45) {
-        condText = "Siang di Karawang";
+        condText = `Siang di ${loc.shortCity}`;
       } else {
-        condText = "Malam di Karawang";
+        condText = `Malam di ${loc.shortCity}`;
       }
 
       const tempPart = typeof s.tempC === "number" ? ` · ${Math.round(s.tempC)}°C` : "";
@@ -531,10 +663,25 @@
 
     syncRainCount();
     syncAudioAmbience();
+    syncMusicSchedule(false);
 
     if (reducedMotion) {
       renderFrame(0);
     }
+  }
+
+  function setActiveLocation(locId) {
+    const nextId = LOCATIONS[locId] ? locId : "karawang";
+    if (nextId === env.activeLocationId) return;
+    env.activeLocationId = nextId;
+    locBtns.forEach((btn) => {
+      const active = btn.dataset.location === nextId;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    clockRenderKey = "";
+    syncEnvironmentUI();
+    announce(`Lokasi beralih ke ${getActiveLocation().city}`);
   }
 
   async function fetchJsonWithTimeout(url, timeoutMs = 6000) {
@@ -549,10 +696,14 @@
     }
   }
 
-  async function refreshKarawangWeather() {
+  async function fetchWeatherForLocation(locId) {
+    const loc = LOCATIONS[locId];
+    const target = env.weatherByLoc[locId];
+    if (!loc || !target) return;
+
     const params = new URLSearchParams({
-      latitude: String(KARAWANG.lat),
-      longitude: String(KARAWANG.lon),
+      latitude: String(loc.lat),
+      longitude: String(loc.lon),
       current:
         "temperature_2m,precipitation,rain,showers,weather_code,cloud_cover,wind_speed_10m,is_day",
       hourly: "precipitation_probability,precipitation,weather_code,cloud_cover,wind_speed_10m",
@@ -562,8 +713,8 @@
 
     const data = await fetchJsonWithTimeout(`https://api.open-meteo.com/v1/forecast?${params}`);
     if (typeof data.utc_offset_seconds === "number") {
-      env.utcOffsetSeconds = data.utc_offset_seconds;
-      env.tzLabel = formatOffsetTz(data.utc_offset_seconds);
+      target.utcOffsetSeconds = data.utc_offset_seconds;
+      target.tzLabel = formatOffsetTz(data.utc_offset_seconds);
     }
 
     const times = data.hourly?.time || [];
@@ -573,7 +724,7 @@
     const cloudsHourly = data.hourly?.cloud_cover || [];
     const windsHourly = data.hourly?.wind_speed_10m || [];
 
-    env.hourly = times.map((_, i) => ({
+    target.hourly = times.map((_, i) => ({
       probPct: typeof probs[i] === "number" ? probs[i] : null,
       precipMm: typeof precips[i] === "number" ? precips[i] : 0,
       weatherCode: typeof codes[i] === "number" ? codes[i] : 0,
@@ -582,8 +733,8 @@
     }));
 
     const cur = data.current || {};
-    const clk = getKarawangClock();
-    env.current = {
+    const clk = getLocationClock(target);
+    target.current = {
       tempC: typeof cur.temperature_2m === "number" ? cur.temperature_2m : null,
       precipMm: typeof cur.precipitation === "number" ? cur.precipitation : 0,
       rainMm: typeof cur.rain === "number" ? cur.rain : 0,
@@ -591,11 +742,22 @@
       weatherCode: typeof cur.weather_code === "number" ? cur.weather_code : null,
       cloudPct: typeof cur.cloud_cover === "number" ? cur.cloud_cover : 24,
       windKmh: typeof cur.wind_speed_10m === "number" ? cur.wind_speed_10m : 8,
-      probPct: env.hourly[clk.hours]?.probPct ?? null,
+      probPct: target.hourly[clk.hours]?.probPct ?? null,
     };
 
-    env.loaded = true;
-    env.offline = false;
+    target.loaded = true;
+    target.offline = false;
+  }
+
+  async function refreshAllLocationsWeather() {
+    const ids = Object.keys(LOCATIONS);
+    const results = await Promise.allSettled(ids.map((id) => fetchWeatherForLocation(id)));
+    results.forEach((res, idx) => {
+      if (res.status === "rejected") {
+        const target = env.weatherByLoc[ids[idx]];
+        if (target && !target.loaded) target.offline = true;
+      }
+    });
     syncEnvironmentUI();
   }
 
@@ -838,6 +1000,7 @@
 
   function petCat() {
     const s = activeScene || computeActiveSnapshot();
+    const loc = getActiveLocation();
     catState.happyUntil = sceneClockSec + 2.4;
     catState.petCount++;
 
@@ -846,7 +1009,7 @@
       : s.rainIntensity > 0.25
         ? ["gerimis ya...", "dingin tapi tenang", "meong~"]
         : s.isNight
-          ? ["malam, Karawang", "bintangnya terang", "meong~"]
+          ? [`malam, ${loc.shortCity}`, "bintangnya terang", "meong~"]
           : ["anginnya sepoi", "langitnya tenang", "meong~"];
     catState.bubbleText = phrases[catState.petCount % phrases.length];
     catState.bubbleUntil = sceneClockSec + 2.6;
@@ -869,7 +1032,7 @@
     if (reducedMotion) renderFrame(0);
   }
 
-  /* ---------------- Web Audio Soundscape ---------------- */
+  /* ---------------- Web Audio Soundscape & Musik Smooth Fade ---------------- */
 
   function preloadCatBytes() {
     if (catBytesPromise) return catBytesPromise;
@@ -899,6 +1062,15 @@
     return catDecodePromise;
   }
 
+  function attachDeckToAudio(deck) {
+    if (!audioCtx || !musicMasterGain || deck.mediaSource) return;
+    deck.mediaSource = audioCtx.createMediaElementSource(deck.el);
+    deck.gainNode = audioCtx.createGain();
+    deck.gainNode.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+    deck.mediaSource.connect(deck.gainNode).connect(musicMasterGain);
+    deck.el.volume = 1;
+  }
+
   function ensureAudio() {
     if (!audioCtx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -907,6 +1079,13 @@
       masterGain = audioCtx.createGain();
       masterGain.gain.value = soundEnabled ? 0.85 : 0;
       masterGain.connect(audioCtx.destination);
+
+      musicMasterGain = audioCtx.createGain();
+      musicMasterGain.gain.value = 1;
+      musicMasterGain.connect(masterGain);
+
+      attachDeckToAudio(deckA);
+      attachDeckToAudio(deckB);
 
       // Bed suara hujan & angin berbasis pink/brown noise
       const len = audioCtx.sampleRate * 3;
@@ -950,6 +1129,9 @@
     if (audioCtx.state === "suspended" && soundEnabled) {
       audioCtx.resume().catch(() => {});
     }
+    if (musicMonitorId === null) {
+      musicMonitorId = setInterval(monitorMusicCrossfade, 250);
+    }
     decodeCatBuffers(audioCtx);
     return audioCtx;
   }
@@ -958,7 +1140,7 @@
     if (!audioCtx || !masterGain || !rainGain || !windGain) return;
     const now = audioCtx.currentTime;
     const s = activeScene;
-    if (!soundEnabled || !s || document.hidden) {
+    if (!soundEnabled || !s) {
       masterGain.gain.setTargetAtTime(0, now, 0.08);
       return;
     }
@@ -973,6 +1155,159 @@
     const windFreq = 260 + s.windFactor * 360;
     windGain.gain.setTargetAtTime(windTarget, now, 0.3);
     windFilter.frequency.setTargetAtTime(windFreq, now, 0.3);
+  }
+
+  function selectScheduledTrack(snap) {
+    if (!snap) return MUSIC_TRACKS.night;
+    if (snap.month === 12 && snap.day === 26) {
+      return MUSIC_TRACKS.birthdayHe;
+    }
+    const isNightWindow = snap.hours >= 18 || snap.hours < 5;
+    if (isNightWindow && typeof snap.probPct === "number" && snap.probPct > 70) {
+      return MUSIC_TRACKS.rainyNight;
+    }
+    if (isNightWindow) {
+      return MUSIC_TRACKS.night;
+    }
+    return MUSIC_TRACKS.day;
+  }
+
+  function fadeDeckIn(deck, targetVol, durationSec) {
+    if (!audioCtx || !deck.gainNode) return;
+    const now = audioCtx.currentTime;
+    deck.gainNode.gain.cancelScheduledValues(now);
+    deck.gainNode.gain.setValueAtTime(0.0001, now);
+    deck.gainNode.gain.linearRampToValueAtTime(targetVol * 0.26, now + durationSec * 0.45);
+    deck.gainNode.gain.linearRampToValueAtTime(targetVol, now + durationSec);
+  }
+
+  function fadeDeckOut(deck, durationSec, pauseAfter = true) {
+    if (deck.pauseTimer) {
+      clearTimeout(deck.pauseTimer);
+      deck.pauseTimer = null;
+    }
+    if (audioCtx && deck.gainNode) {
+      const now = audioCtx.currentTime;
+      const curVal = Math.max(0.0001, deck.gainNode.gain.value);
+      deck.gainNode.gain.cancelScheduledValues(now);
+      deck.gainNode.gain.setValueAtTime(curVal, now);
+      deck.gainNode.gain.linearRampToValueAtTime(0.0001, now + durationSec);
+    }
+    if (pauseAfter) {
+      deck.pauseTimer = setTimeout(() => {
+        deck.pauseTimer = null;
+        deck.el.pause();
+        deck.trackId = null;
+        deck.fadingOutForLoop = false;
+        deck.loopStartedNext = false;
+      }, Math.round(durationSec * 1000) + 60);
+    }
+  }
+
+  function startDeckWithTrack(deck, track, fadeInSec) {
+    if (deck.pauseTimer) {
+      clearTimeout(deck.pauseTimer);
+      deck.pauseTimer = null;
+    }
+    deck.fadingOutForLoop = false;
+    deck.loopStartedNext = false;
+    deck.trackId = track.id;
+
+    const resolvedSrc = new URL(track.src, window.location.href).href;
+    if (deck.el.src !== resolvedSrc) {
+      deck.el.src = track.src;
+    }
+    try {
+      deck.el.currentTime = 0;
+    } catch {
+      // Abaikan bila metadata belum siap
+    }
+
+    if (audioCtx && deck.gainNode) {
+      const now = audioCtx.currentTime;
+      deck.gainNode.gain.cancelScheduledValues(now);
+      deck.gainNode.gain.setValueAtTime(0.0001, now);
+    }
+
+    const playPromise = deck.el.play();
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise
+        .then(() => {
+          if (!soundEnabled || deck.trackId !== track.id || deck.fadingOutForLoop || deck.el.paused) {
+            return;
+          }
+          fadeDeckIn(deck, track.baseVolume, fadeInSec);
+        })
+        .catch(() => {
+          if (deck.trackId === track.id && deck.el.paused) {
+            deck.trackId = null;
+          }
+        });
+    } else if (soundEnabled && !deck.el.paused) {
+      fadeDeckIn(deck, track.baseVolume, fadeInSec);
+    }
+  }
+
+  function monitorMusicCrossfade() {
+    if (!soundEnabled || !activeDeck || activeDeck.el.paused) return;
+    const dur = activeDeck.el.duration;
+    const cur = activeDeck.el.currentTime;
+    if (!Number.isFinite(dur) || dur <= 5) return;
+
+    const remaining = dur - cur;
+    const fadeLead = Math.min(3.6, Math.max(1.0, dur * 0.22));
+    const loopOverlap = Math.min(1.6, fadeLead * 0.45);
+
+    if (remaining <= fadeLead && !activeDeck.fadingOutForLoop) {
+      activeDeck.fadingOutForLoop = true;
+      fadeDeckOut(activeDeck, Math.max(0.7, fadeLead - 0.15), true);
+    }
+
+    if (remaining <= loopOverlap && !activeDeck.loopStartedNext) {
+      activeDeck.loopStartedNext = true;
+      const nextTrack = selectScheduledTrack(activeScene || computeActiveSnapshot());
+      activeDeck = activeDeck === deckA ? deckB : deckA;
+      startDeckWithTrack(activeDeck, nextTrack, 2.6);
+    }
+  }
+
+  [deckA, deckB].forEach((deck) => {
+    deck.el.addEventListener("ended", () => {
+      if (!soundEnabled) return;
+      if (deck === activeDeck && !deck.loopStartedNext) {
+        deck.loopStartedNext = true;
+        const nextTrack = selectScheduledTrack(activeScene || computeActiveSnapshot());
+        activeDeck = deck === deckA ? deckB : deckA;
+        startDeckWithTrack(activeDeck, nextTrack, 2.6);
+      }
+    });
+  });
+
+  function syncMusicSchedule(forceStart = false) {
+    const s = activeScene || computeActiveSnapshot();
+    const nextTrack = selectScheduledTrack(s);
+    currentScheduledTrack = nextTrack;
+
+    if (nowPlayingText) nowPlayingText.textContent = nextTrack.title;
+    if (nowPlayingLine) nowPlayingLine.hidden = !soundEnabled;
+
+    if (!soundEnabled) return;
+    if (forceStart) ensureAudio();
+    if (!audioCtx) return;
+
+    if (activeDeck.trackId === nextTrack.id && !activeDeck.el.paused && !activeDeck.fadingOutForLoop) {
+      return;
+    }
+
+    if (!activeDeck.el.paused && activeDeck.trackId) {
+      const outgoing = activeDeck;
+      const incoming = activeDeck === deckA ? deckB : deckA;
+      fadeDeckOut(outgoing, 1.8, true);
+      activeDeck = incoming;
+      startDeckWithTrack(activeDeck, nextTrack, 2.4);
+    } else {
+      startDeckWithTrack(activeDeck, nextTrack, 2.6);
+    }
   }
 
   function midiToFreq(midi) {
@@ -1041,6 +1376,13 @@
     if (!soundEnabled || !ensureAudio()) return;
     [79, 81, 84, 89].forEach((m, i) => {
       playTone(midiToFreq(m), 0.36, "sine", 0.045, i * 0.045, 0.006);
+    });
+  }
+
+  function playPomodoroBell() {
+    if (!soundEnabled || !ensureAudio()) return;
+    [69, 72, 77].forEach((m, i) => {
+      playTone(midiToFreq(m), 1.4, "sine", 0.085, i * 0.14, 0.02);
     });
   }
 
@@ -1138,10 +1480,15 @@
     soundEnabled = !soundEnabled;
     if (soundEnabled) {
       ensureAudio();
+      syncAudioAmbience();
+      syncMusicSchedule(true);
+    } else {
+      fadeDeckOut(activeDeck, 0.45, true);
+      syncAudioAmbience();
+      if (nowPlayingLine) nowPlayingLine.hidden = true;
     }
-    syncAudioAmbience();
     updateSoundButtonUI();
-    announce(soundEnabled ? "Suara ambient diaktifkan" : "Suara ambient dimatikan");
+    announce(soundEnabled ? "Suara ambient dan musik diaktifkan" : "Suara ambient dimatikan");
   }
 
   /* ---------------- Render Kanvas ---------------- */
@@ -1981,9 +2328,168 @@
   window.addEventListener("pointerup", releasePointer);
   window.addEventListener("pointercancel", releasePointer);
 
-  /* ---------------- Kontrol UI & Pintasan Keyboard ---------------- */
+  /* ---------------- Kontrol UI, Lokasi, Pomodoro & Pintasan Keyboard ---------------- */
 
   soundToggleBtn.addEventListener("click", toggleSound);
+
+  if (locQuickToggle) {
+    locQuickToggle.addEventListener("click", () => {
+      setActiveLocation(env.activeLocationId === "karawang" ? "jebres" : "karawang");
+    });
+  }
+
+  locBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setActiveLocation(btn.dataset.location);
+    });
+  });
+
+  function formatClockMMSS(totalSec) {
+    const safe = Math.max(0, Math.round(totalSec));
+    const mm = String(Math.floor(safe / 60)).padStart(2, "0");
+    const ss = String(safe % 60).padStart(2, "0");
+    return `${mm}:${ss}`;
+  }
+
+  function renderPomodoroUI() {
+    const timeStr = formatClockMMSS(pomo.remainingSec);
+    const total = POMO_DURATIONS[pomo.phase] || POMO_DURATIONS.focus;
+    const pct = clamp(((total - pomo.remainingSec) / total) * 100, 0, 100);
+
+    if (pomoClockEl) pomoClockEl.textContent = timeStr;
+    if (pomoMiniTimeEl) pomoMiniTimeEl.textContent = timeStr;
+    if (pomoMiniPhaseEl) {
+      pomoMiniPhaseEl.textContent = pomo.phase === "long" ? "Panjang" : POMO_LABELS[pomo.phase];
+    }
+    if (pomoCycleLabel) {
+      pomoCycleLabel.textContent = `Sesi #${pomo.completedFocusCount + 1}`;
+    }
+    if (pomoProgressFill) {
+      pomoProgressFill.style.width = `${pct.toFixed(1)}%`;
+    }
+    if (pomoStartBtn) {
+      pomoStartBtn.textContent = pomo.running
+        ? "Jeda"
+        : pomo.remainingSec < total
+          ? "Lanjut"
+          : "Mulai";
+    }
+    if (pomoToggleBtn) {
+      pomoToggleBtn.classList.toggle("is-running", pomo.running);
+    }
+
+    pomoModeBtns.forEach((btn) => {
+      const active = btn.dataset.phase === pomo.phase;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+
+    if (pomoMiniPill && pomoPanel) {
+      const showMini =
+        pomoPanel.hidden && (pomo.running || pomo.hasStarted || pomo.remainingSec < total);
+      pomoMiniPill.hidden = !showMini;
+    }
+
+    document.title = pomo.running
+      ? `${timeStr} · ${POMO_LABELS[pomo.phase]} — Piscok`
+      : "Piscok — Live Interactive Scene";
+  }
+
+  function setPomoPanelOpen(open) {
+    if (!pomoPanel || !pomoToggleBtn) return;
+    pomoPanel.hidden = !open;
+    pomoToggleBtn.setAttribute("aria-expanded", String(open));
+    if (open && envDrawer && !envDrawer.hidden) {
+      envDrawer.hidden = true;
+      drawerToggleBtn.setAttribute("aria-expanded", "false");
+    }
+    renderPomodoroUI();
+  }
+
+  function setPomodoroPhase(nextPhase) {
+    if (!POMO_DURATIONS[nextPhase]) return;
+    pomo.phase = nextPhase;
+    pomo.running = false;
+    pomo.hasStarted = false;
+    pomo.remainingSec = POMO_DURATIONS[nextPhase];
+    renderPomodoroUI();
+  }
+
+  function togglePomodoroStart() {
+    if (pomo.running) {
+      pomo.remainingSec = Math.max(0, Math.ceil((pomo.endTimeMs - Date.now()) / 1000));
+      pomo.running = false;
+    } else {
+      pomo.running = true;
+      pomo.hasStarted = true;
+      pomo.endTimeMs = Date.now() + pomo.remainingSec * 1000;
+    }
+    renderPomodoroUI();
+  }
+
+  function resetPomodoro() {
+    pomo.running = false;
+    pomo.hasStarted = false;
+    pomo.remainingSec = POMO_DURATIONS[pomo.phase];
+    renderPomodoroUI();
+  }
+
+  function advancePomodoroPhase(completed = false) {
+    if (completed && pomo.phase === "focus") {
+      pomo.completedFocusCount++;
+    }
+    let nextPhase = "focus";
+    if (pomo.phase === "focus") {
+      nextPhase =
+        pomo.completedFocusCount > 0 && pomo.completedFocusCount % 4 === 0 ? "long" : "short";
+    }
+    pomo.phase = nextPhase;
+    pomo.running = false;
+    pomo.hasStarted = false;
+    pomo.remainingSec = POMO_DURATIONS[nextPhase];
+    renderPomodoroUI();
+  }
+
+  function tickPomodoro() {
+    if (!pomo.running) return;
+    const nextRemaining = Math.max(0, Math.ceil((pomo.endTimeMs - Date.now()) / 1000));
+    if (nextRemaining !== pomo.remainingSec) {
+      pomo.remainingSec = nextRemaining;
+      renderPomodoroUI();
+    }
+    if (nextRemaining <= 0) {
+      const finishedPhase = pomo.phase;
+      playPomodoroBell();
+      releaseLantern(viewW * 0.5, waterY - 24, false, false);
+      advancePomodoroPhase(true);
+      announce(`${POMO_LABELS[finishedPhase]} selesai. Siap lanjut ke ${POMO_LABELS[pomo.phase]}.`);
+    }
+  }
+
+  if (pomoToggleBtn) {
+    pomoToggleBtn.addEventListener("click", () => {
+      setPomoPanelOpen(pomoPanel ? pomoPanel.hidden : false);
+    });
+  }
+
+  if (pomoMiniPill) {
+    pomoMiniPill.addEventListener("click", () => {
+      if (isZen) setZenMode(false);
+      setPomoPanelOpen(true);
+    });
+  }
+
+  pomoModeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setPomodoroPhase(btn.dataset.phase);
+    });
+  });
+
+  if (pomoStartBtn) pomoStartBtn.addEventListener("click", togglePomodoroStart);
+  if (pomoResetBtn) pomoResetBtn.addEventListener("click", resetPomodoro);
+  if (pomoSkipBtn) {
+    pomoSkipBtn.addEventListener("click", () => advancePomodoroPhase(false));
+  }
 
   function setZenMode(nextZen) {
     isZen = nextZen;
@@ -1999,6 +2505,9 @@
     if (isZen && !envDrawer.hidden) {
       envDrawer.hidden = true;
       drawerToggleBtn.setAttribute("aria-expanded", "false");
+    }
+    if (isZen && pomoPanel && !pomoPanel.hidden) {
+      setPomoPanelOpen(false);
     }
   }
 
@@ -2018,11 +2527,14 @@
     const nextOpen = envDrawer.hidden;
     envDrawer.hidden = !nextOpen;
     drawerToggleBtn.setAttribute("aria-expanded", String(nextOpen));
+    if (nextOpen && pomoPanel && !pomoPanel.hidden) {
+      setPomoPanelOpen(false);
+    }
   });
 
   liveResetBtn.addEventListener("click", () => {
     env.isLiveTime = true;
-    const clk = getKarawangClock();
+    const clk = getLocationClock();
     env.simQuarter = clk.hours * 4 + Math.floor(clk.minutes / 15);
     timeSlider.value = String(env.simQuarter);
     syncEnvironmentUI();
@@ -2082,7 +2594,9 @@
       setZenMode(!isZen);
     } else if (e.key === "Escape") {
       if (isZen) setZenMode(false);
-      else if (!envDrawer.hidden) {
+      else if (pomoPanel && !pomoPanel.hidden) {
+        setPomoPanelOpen(false);
+      } else if (!envDrawer.hidden) {
         envDrawer.hidden = true;
         drawerToggleBtn.setAttribute("aria-expanded", "false");
       }
@@ -2132,8 +2646,19 @@
       }
     }
 
+    if (soundEnabled) {
+      ensureAudio();
+      syncAudioAmbience();
+      syncMusicSchedule(true);
+    }
+
     releaseLantern(viewW * 0.5, waterY - 24, false, false);
-    announce("Akses terbuka. Selamat datang di Langit Karawang.");
+
+    if (window.location.hash === "#pomodoro") {
+      setPomoPanelOpen(true);
+    }
+
+    announce("Akses terbuka. Selamat datang di Piscok.");
   }
 
   function cekPassword() {
@@ -2191,7 +2716,29 @@
     });
   }
 
-  /* ---------------- Siklus Hidup Halaman ---------------- */
+  /* ---------------- Siklus Hidup Halaman & Autoplay Gesture Unlock ---------------- */
+
+  function unlockAudioFromGesture() {
+    if (!soundEnabled) return;
+    ensureAudio();
+    syncAudioAmbience();
+    syncMusicSchedule(false);
+    if (audioCtx && audioCtx.state === "running" && activeDeck && !activeDeck.el.paused) {
+      window.removeEventListener("pointerdown", unlockAudioFromGesture, true);
+      window.removeEventListener("keydown", unlockAudioFromGesture, true);
+      window.removeEventListener("input", unlockAudioFromGesture, true);
+    }
+  }
+
+  window.addEventListener("pointerdown", unlockAudioFromGesture, { capture: true, passive: true });
+  window.addEventListener("keydown", unlockAudioFromGesture, { capture: true, passive: true });
+  window.addEventListener("input", unlockAudioFromGesture, { capture: true, passive: true });
+
+  window.addEventListener("hashchange", () => {
+    if (!locked && window.location.hash === "#pomodoro") {
+      setPomoPanelOpen(true);
+    }
+  });
 
   window.addEventListener("resize", () => {
     updateLayoutGeometry();
@@ -2199,12 +2746,9 @@
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (audioCtx) {
-      if (document.hidden && audioCtx.state === "running") {
-        audioCtx.suspend().catch(() => {});
-      } else if (!document.hidden && soundEnabled && audioCtx.state === "suspended") {
-        audioCtx.resume().catch(() => {});
-      }
+    // Jangan suspensi AudioContext saat pindah tab agar musik & Pomodoro terus berjalan
+    if (!document.hidden && soundEnabled && audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
     }
     syncAudioAmbience();
     syncAnimationLoop();
@@ -2217,10 +2761,11 @@
 
   // Inisialisasi awal
   updateLayoutGeometry();
-  const initialClk = getKarawangClock();
+  const initialClk = getLocationClock();
   env.simQuarter = initialClk.hours * 4 + Math.floor(initialClk.minutes / 15);
   timeSlider.value = String(env.simQuarter);
   updateSoundButtonUI();
+  renderPomodoroUI();
   syncEnvironmentUI();
   preloadCatBytes();
   syncAnimationLoop();
@@ -2229,16 +2774,14 @@
     if (locked && pinBoxes[0]) pinBoxes[0].focus();
   }, 120);
 
-  refreshKarawangWeather().catch(() => {
-    env.offline = true;
-    syncEnvironmentUI();
-  });
+  refreshAllLocationsWeather();
+  setInterval(tickPomodoro, 250);
 
   setInterval(() => {
     if (env.isLiveTime) syncEnvironmentUI();
   }, 1000);
 
   setInterval(() => {
-    refreshKarawangWeather().catch(() => {});
+    refreshAllLocationsWeather();
   }, WEATHER_REFRESH_MS);
 })();

@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Langit Karawang — Live Interactive Scene</title>
+    <title>Piscok — Live Interactive Scene</title>
     <meta
       name="description"
-      content="Pemandangan langit, air, cuaca, dan jam waktu nyata Karawang dengan interaksi sentuhan langsung, lentera terbang, riak air, dan soundscape Web Audio."
+      content="Piscok: pemandangan langit dan cuaca live Karawang serta Jebres, Surakarta dengan interaksi langsung, musik adaptif halus, dan pengatur waktu fokus Pomodoro."
     />
     <meta id="meta-theme-color" name="theme-color" content="#0d1f21" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -17,7 +17,7 @@
       crossorigin="anonymous"
     />
     <link rel="prefetch" href="dashboard.html" as="document" />
-    <link rel="stylesheet" href="live.css?v=2" />
+    <link rel="stylesheet" href="live.css?v=3" />
     <script type="speculationrules">
       {
         "prefetch": [
@@ -39,18 +39,29 @@
   <body class="is-night is-locked">
     <canvas
       id="sceneCanvas"
-      aria-label="Kanvas langit, air, hujan, lentera, dan kucing interaktif Karawang"
+      aria-label="Kanvas langit, air, hujan, lentera, dan kucing interaktif"
     ></canvas>
     <div id="grainOverlay" aria-hidden="true"></div>
 
     <div class="ui-layer">
       <header class="top-bar" inert>
         <div class="brand-block">
-          <h1 class="scene-brand">Langit Karawang</h1>
+          <h1 class="scene-brand">Piscok</h1>
           <div class="status-line">
             <span id="modeLabel" class="mode-tag">LIVE</span>
             <span class="status-sep" aria-hidden="true">&middot;</span>
-            <span id="weatherLoc">Karawang</span>
+            <button
+              type="button"
+              id="locQuickToggle"
+              class="loc-toggle-btn"
+              aria-label="Ganti lokasi langit antara Karawang dan Jebres, Surakarta"
+              title="Klik untuk ganti lokasi"
+            >
+              <span id="weatherLoc">Karawang</span>
+              <svg class="loc-swap-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13" />
+              </svg>
+            </button>
             <span class="status-sep" aria-hidden="true">&middot;</span>
             <span id="weatherTemp">--&deg;C</span>
           </div>
@@ -59,18 +70,26 @@
         <nav class="top-actions" aria-label="Kontrol utama">
           <button
             type="button"
-            class="hud-pill"
+            class="hud-pill is-active"
             id="soundToggleBtn"
-            aria-pressed="false"
-            aria-label="Aktifkan suara ambient"
+            aria-pressed="true"
+            aria-label="Matikan suara ambient"
           >
             <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              <line x1="22" y1="9" x2="16" y2="15" />
-              <line x1="16" y1="9" x2="22" y2="15" />
+              <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+              <path d="M18.8 5.8a9 9 0 0 1 0 12.4" />
             </svg>
-            <span class="hud-pill-text">Suara: Mati</span>
+            <span class="hud-pill-text">Suara: Hidup</span>
           </button>
+
+          <a class="hud-pill hud-pill--link" href="dashboard.html">
+            <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="7" width="18" height="11" rx="4" />
+              <path d="M8 10.5v4M6 12.5h4M15.5 11.5h.01M18 13.5h.01" />
+            </svg>
+            <span class="hud-pill-text">Mini Game</span>
+          </a>
 
           <button
             type="button"
@@ -85,14 +104,6 @@
             </svg>
             <span class="hud-pill-text">Zen</span>
           </button>
-
-          <a class="hud-pill hud-pill--link" href="dashboard.html">
-            <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="7" width="18" height="11" rx="4" />
-              <path d="M8 10.5v4M6 12.5h4M15.5 11.5h.01M18 13.5h.01" />
-            </svg>
-            <span class="hud-pill-text">Mini Game</span>
-          </a>
         </nav>
       </header>
 
@@ -102,13 +113,61 @@
           <span id="tzBadge" class="hero-tz">WIB</span>
         </div>
         <p id="weatherLine" class="hero-weather">Memuat cuaca Karawang...</p>
+        <p id="nowPlayingLine" class="hero-track" hidden>
+          <svg class="track-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 18V5l12-2v13" />
+            <circle cx="6" cy="18" r="3" />
+            <circle cx="18" cy="16" r="3" />
+          </svg>
+          <span id="nowPlayingText"></span>
+        </p>
         <p id="interactHint" class="hero-hint">
           Ketuk langit untuk nada &amp; cahaya &middot; sentuh air untuk riak &middot; sapa kucing di dermaga
         </p>
       </main>
 
       <section class="control-dock" aria-label="Kontrol suasana dan interaksi" inert>
+        <button type="button" id="pomoMiniPill" class="pomo-mini-pill" hidden aria-label="Buka panel Pomodoro">
+          <span class="pomo-mini-dot" aria-hidden="true"></span>
+          <span id="pomoMiniPhase">Fokus</span>
+          <span aria-hidden="true">&middot;</span>
+          <time id="pomoMiniTime">25:00</time>
+        </button>
+
+        <div class="pomo-panel" id="pomoPanel" hidden role="region" aria-label="Pengatur waktu Pomodoro">
+          <div class="pomo-head">
+            <div class="pomo-mode-group" role="group" aria-label="Mode timer Pomodoro">
+              <button type="button" class="pomo-mode-btn is-active" data-phase="focus" aria-pressed="true">Fokus</button>
+              <button type="button" class="pomo-mode-btn" data-phase="short" aria-pressed="false">Istirahat</button>
+              <button type="button" class="pomo-mode-btn" data-phase="long" aria-pressed="false">Panjang</button>
+            </div>
+            <span id="pomoCycleLabel" class="pomo-cycle">Sesi #1</span>
+          </div>
+
+          <div class="pomo-body">
+            <time id="pomoClock" class="pomo-clock">25:00</time>
+            <div class="pomo-progress" aria-hidden="true">
+              <div id="pomoProgressFill" class="pomo-progress-fill"></div>
+            </div>
+          </div>
+
+          <div class="pomo-actions">
+            <button type="button" class="pomo-btn pomo-btn--primary" id="pomoStartBtn">Mulai</button>
+            <button type="button" class="pomo-btn" id="pomoResetBtn">Reset</button>
+            <button type="button" class="pomo-btn" id="pomoSkipBtn">Lewati</button>
+          </div>
+          <p class="pomo-note">Musik &amp; suara hujan tetap berjalan selama sesi fokus.</p>
+        </div>
+
         <div class="env-drawer" id="envDrawer" hidden>
+          <div class="drawer-row drawer-row--presets">
+            <span class="drawer-label">Lokasi</span>
+            <div class="loc-group" role="group" aria-label="Pilih lokasi langit dan cuaca">
+              <button type="button" class="loc-btn is-active" data-location="karawang" aria-pressed="true">Karawang</button>
+              <button type="button" class="loc-btn" data-location="jebres" aria-pressed="false">Jebres, Surakarta</button>
+            </div>
+          </div>
+
           <div class="drawer-row">
             <div class="drawer-label-group">
               <span class="drawer-label">Jam</span>
@@ -169,7 +228,7 @@
               <path d="M12 3l2.1 5.4L19.5 10l-5.4 2.1L12 17.5l-2.1-5.4L4.5 10l5.4-1.6L12 3Z" />
               <path d="M5 19l3-3M19 5l-1.5 1.5" />
             </svg>
-            <span>Kilau Langit</span>
+            <span>Kilau</span>
           </button>
 
           <button type="button" class="dock-btn" id="catBtn">
@@ -178,7 +237,22 @@
               <circle cx="9.5" cy="12" r=".8" fill="currentColor" />
               <circle cx="14.5" cy="12" r=".8" fill="currentColor" />
             </svg>
-            <span>Sapa Kucing</span>
+            <span>Kucing</span>
+          </button>
+
+          <button
+            type="button"
+            class="dock-btn"
+            id="pomoToggleBtn"
+            aria-expanded="false"
+            aria-controls="pomoPanel"
+          >
+            <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="13" r="8" />
+              <path d="M12 9v4l2.5 1.8" />
+              <path d="M9.5 3h5" />
+            </svg>
+            <span>Fokus</span>
           </button>
 
           <button
@@ -238,7 +312,7 @@
       <div id="liveAnnouncer" class="visually-hidden" aria-live="polite"></div>
     </div>
 
-    <script defer src="live.js?v=2"></script>
+    <script defer src="live.js?v=3"></script>
     <script defer src="sw-register.js?v=1"></script>
   </body>
 </html>
