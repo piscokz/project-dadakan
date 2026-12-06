@@ -51,6 +51,7 @@
       src: "hbd.mp3",
       title: "Morning Melody",
       baseVolume: 0.36,
+      loopGapMs: 9000,
     },
   };
 
@@ -300,10 +301,13 @@
     };
   }
 
+  const MUSIC_LOOP_GAP_MS = 4000;
   const deckA = createMusicDeck("A");
   const deckB = createMusicDeck("B");
   let activeDeck = deckA;
   let musicMonitorId = null;
+  let loopGapTimer = null;
+  let pendingLoopTrackId = null;
   let currentScheduledTrack = null;
 
   // State Pomodoro Focus Timer
@@ -1181,7 +1185,15 @@
     deck.gainNode.gain.linearRampToValueAtTime(targetVol, now + durationSec);
   }
 
-  function fadeDeckOut(deck, durationSec, pauseAfter = true) {
+  function clearLoopGap() {
+    if (loopGapTimer !== null) {
+      clearTimeout(loopGapTimer);
+      loopGapTimer = null;
+    }
+    pendingLoopTrackId = null;
+  }
+
+  function fadeDeckOut(deck, durationSec, pauseAfter = true, onPaused = null) {
     if (deck.pauseTimer) {
       clearTimeout(deck.pauseTimer);
       deck.pauseTimer = null;
@@ -1200,11 +1212,29 @@
         deck.trackId = null;
         deck.fadingOutForLoop = false;
         deck.loopStartedNext = false;
+        if (typeof onPaused === "function") onPaused();
       }, Math.round(durationSec * 1000) + 60);
     }
   }
 
+  function scheduleLoopAfterGap(finishedDeck) {
+    if (!soundEnabled || finishedDeck !== activeDeck) return;
+    clearLoopGap();
+    const upcoming = selectScheduledTrack(activeScene || computeActiveSnapshot());
+    pendingLoopTrackId = upcoming.id;
+    const gapMs = typeof upcoming.loopGapMs === "number" ? upcoming.loopGapMs : MUSIC_LOOP_GAP_MS;
+    loopGapTimer = setTimeout(() => {
+      loopGapTimer = null;
+      pendingLoopTrackId = null;
+      if (!soundEnabled) return;
+      const nextTrack = selectScheduledTrack(activeScene || computeActiveSnapshot());
+      activeDeck = activeDeck === deckA ? deckB : deckA;
+      startDeckWithTrack(activeDeck, nextTrack, 2.6);
+    }, gapMs);
+  }
+
   function startDeckWithTrack(deck, track, fadeInSec) {
+    clearLoopGap();
     if (deck.pauseTimer) {
       clearTimeout(deck.pauseTimer);
       deck.pauseTimer = null;
@@ -1255,19 +1285,15 @@
     if (!Number.isFinite(dur) || dur <= 5) return;
 
     const remaining = dur - cur;
-    const fadeLead = Math.min(3.6, Math.max(1.0, dur * 0.22));
-    const loopOverlap = Math.min(1.6, fadeLead * 0.45);
+    const fadeLead = Math.min(3.4, Math.max(1.0, dur * 0.2));
 
     if (remaining <= fadeLead && !activeDeck.fadingOutForLoop) {
-      activeDeck.fadingOutForLoop = true;
-      fadeDeckOut(activeDeck, Math.max(0.7, fadeLead - 0.15), true);
-    }
-
-    if (remaining <= loopOverlap && !activeDeck.loopStartedNext) {
-      activeDeck.loopStartedNext = true;
-      const nextTrack = selectScheduledTrack(activeScene || computeActiveSnapshot());
-      activeDeck = activeDeck === deckA ? deckB : deckA;
-      startDeckWithTrack(activeDeck, nextTrack, 2.6);
+      const finishingDeck = activeDeck;
+      finishingDeck.fadingOutForLoop = true;
+      finishingDeck.loopStartedNext = true;
+      fadeDeckOut(finishingDeck, Math.max(0.8, remaining - 0.12), true, () =>
+        scheduleLoopAfterGap(finishingDeck)
+      );
     }
   }
 
@@ -1276,9 +1302,9 @@
       if (!soundEnabled) return;
       if (deck === activeDeck && !deck.loopStartedNext) {
         deck.loopStartedNext = true;
-        const nextTrack = selectScheduledTrack(activeScene || computeActiveSnapshot());
-        activeDeck = deck === deckA ? deckB : deckA;
-        startDeckWithTrack(activeDeck, nextTrack, 2.6);
+        deck.fadingOutForLoop = false;
+        deck.trackId = null;
+        scheduleLoopAfterGap(deck);
       }
     });
   });
@@ -1294,6 +1320,17 @@
     if (!soundEnabled) return;
     if (forceStart) ensureAudio();
     if (!audioCtx) return;
+
+    if (loopGapTimer !== null) {
+      if (!forceStart && pendingLoopTrackId === nextTrack.id) {
+        return;
+      }
+      clearLoopGap();
+    }
+
+    if (!forceStart && activeDeck.fadingOutForLoop && activeDeck.trackId === nextTrack.id) {
+      return;
+    }
 
     if (activeDeck.trackId === nextTrack.id && !activeDeck.el.paused && !activeDeck.fadingOutForLoop) {
       return;
@@ -1483,7 +1520,9 @@
       syncAudioAmbience();
       syncMusicSchedule(true);
     } else {
-      fadeDeckOut(activeDeck, 0.45, true);
+      clearLoopGap();
+      fadeDeckOut(deckA, 0.45, true);
+      fadeDeckOut(deckB, 0.45, true);
       syncAudioAmbience();
       if (nowPlayingLine) nowPlayingLine.hidden = true;
     }
