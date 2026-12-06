@@ -28,12 +28,15 @@ Buka `http://localhost:8000/`. Jangan buka lewat `file://` karena audio, Service
 - **PIN (4 digit)** — masukkan tanggal dan bulan lahir (`2404`) untuk membuka halaman utama, atau gunakan pintasan ke `dashboard.html` tanpa PIN.
 - **Dual Lokasi Live** — default **Karawang**, dapat diganti langsung ke **Jebres, Surakarta** lewat tombol lokasi di pojok kiri atas atau dari laci **Suasana**.
 - **Suara & Musik Adaptif (Default ON, Fade Halus)**:
+  - **Dropdown Suara & Volume**: tombol suara membuka dropdown berisi sakelar **Hidup/Mati** dan slider **Volume (0–100%)**.
+  - **Posisi lagu terjaga**: mematikan lalu menyalakan kembali suara melanjutkan lagu dari detik terakhir tanpa mengulang dari awal.
+  - **Transisi ON &rarr; OFF bergema halus**: suara mengering perlahan dengan ekor gema hangat sebelum jeda, dan transisi **OFF &rarr; ON** naik bertahap (down-to-up) agar tidak mengagetkan.
   - **26 Desember** (sepanjang hari): `moon_halo.flac`
   - **Malam dengan potensi hujan > 70%**: `Cry — Cigarettes After Sex`
   - **Malam lainnya (18:00–04:59)**: `Anything You Want — Reality Club`
   - **Pagi–Siang (05:00–17:59)**: `hbd.mp3`
   - Setiap lagu memakai fade-in, fade-out akhir lagu, jeda ~4 detik antar pengulangan (dan ~9 detik untuk `hbd.mp3`), serta crossfade perpindahan yang halus agar tidak mengagetkan.
-- **Fokus Pomodoro (`Fokus`)** — preset `25` / `5` / `15` menit dengan progress bar, mini-pill saat panel ditutup, dan musik latar yang tetap berjalan tanpa putus (termasuk saat berpindah tab).
+- **Fokus Pomodoro (`Fokus`)** — preset `25` / `5` / `15` menit dengan progress bar, mini-pill saat panel ditutup, serta pop-up konfirmasi saat waktu habis (volume lagu & hujan otomatis turun ke **25%** sampai tombol **Konfirmasi** ditekan, dan musik tetap berjalan saat berpindah tab).
 - **Interaksi Kanvas**: ketuk langit (nada pentatonik + percikan cahaya; ketuk ganda untuk lentera), usap langit atas (bintang jatuh & angin), ketuk/usap air (riak air), ketuk matahari/bulan/kucing di dermaga.
 - **Pintasan keyboard** (setelah terbuka):
   - `A S D F G H J K` atau `1`–`8`: mainkan nada langit & percikan.

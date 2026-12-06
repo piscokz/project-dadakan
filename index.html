@@ -17,7 +17,7 @@
       crossorigin="anonymous"
     />
     <link rel="prefetch" href="dashboard.html" as="document" />
-    <link rel="stylesheet" href="live.css?v=3" />
+    <link rel="stylesheet" href="live.css?v=4" />
     <script type="speculationrules">
       {
         "prefetch": [
@@ -68,20 +68,68 @@
         </div>
 
         <nav class="top-actions" aria-label="Kontrol utama">
-          <button
-            type="button"
-            class="hud-pill is-active"
-            id="soundToggleBtn"
-            aria-pressed="true"
-            aria-label="Matikan suara ambient"
-          >
-            <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-              <path d="M18.8 5.8a9 9 0 0 1 0 12.4" />
-            </svg>
-            <span class="hud-pill-text">Suara: Hidup</span>
-          </button>
+          <div class="sound-control" id="soundControl">
+            <button
+              type="button"
+              class="hud-pill is-active"
+              id="soundMenuBtn"
+              aria-expanded="false"
+              aria-haspopup="true"
+              aria-controls="soundDropdown"
+              aria-label="Pengaturan suara: Hidup, volume 80%"
+            >
+              <svg class="hud-icon" id="soundMenuIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                <path d="M18.8 5.8a9 9 0 0 1 0 12.4" />
+              </svg>
+              <span class="hud-pill-text" id="soundBtnLabel">Suara &middot; 80%</span>
+              <svg class="sound-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4.5 6.25 8 9.75l3.5-3.5" />
+              </svg>
+            </button>
+
+            <div class="sound-dropdown" id="soundDropdown" hidden role="region" aria-label="Pengaturan suara dan volume">
+              <div class="sound-dd-row">
+                <div class="sound-dd-meta">
+                  <span class="sound-dd-title">Suara &amp; Musik</span>
+                  <span class="sound-dd-sub" id="soundSwitchState">Hidup</span>
+                </div>
+                <button
+                  type="button"
+                  class="sound-switch is-on"
+                  id="soundSwitchBtn"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Nyalakan atau matikan suara"
+                >
+                  <span class="sound-switch-thumb" aria-hidden="true"></span>
+                </button>
+              </div>
+
+              <div class="sound-dd-divider" aria-hidden="true"></div>
+
+              <div class="sound-dd-volume">
+                <div class="sound-dd-vol-head">
+                  <label class="sound-dd-label" for="volumeSlider">Volume</label>
+                  <span class="sound-dd-value" id="volumeValue">80%</span>
+                </div>
+                <input
+                  type="range"
+                  class="drawer-slider sound-slider"
+                  id="volumeSlider"
+                  min="0"
+                  max="100"
+                  value="80"
+                  aria-label="Atur volume suara"
+                />
+              </div>
+
+              <p class="sound-dd-duck" id="soundDuckNote" hidden>
+                Volume sementara 25% &mdash; menunggu konfirmasi Pomodoro.
+              </p>
+            </div>
+          </div>
 
           <a class="hud-pill hud-pill--link" href="dashboard.html">
             <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -275,6 +323,22 @@
         </div>
       </section>
 
+      <div id="pomoDoneModal" class="pomo-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pomoDoneTitle">
+        <div class="pomo-modal-card">
+          <p class="pomo-modal-kicker" id="pomoDoneKicker">POMODORO SELESAI</p>
+          <h2 class="pomo-modal-title" id="pomoDoneTitle">Sesi Fokus Selesai</h2>
+          <p class="pomo-modal-message" id="pomoDoneMessage">
+            Waktu telah habis. Volume musik &amp; hujan diturunkan sementara ke 25% hingga kamu menekan konfirmasi.
+          </p>
+          <p class="pomo-modal-next" id="pomoDoneNext"></p>
+          <p class="pomo-modal-duck-status">Volume lagu &amp; hujan saat ini 25%</p>
+          <div class="pomo-modal-actions">
+            <button type="button" class="pomo-btn pomo-btn--primary" id="pomoConfirmBtn">Konfirmasi</button>
+            <button type="button" class="pomo-btn" id="pomoConfirmStartBtn">Konfirmasi &amp; Mulai</button>
+          </div>
+        </div>
+      </div>
+
       <div id="pinGate" class="pin-gate" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
         <div class="pin-card" id="pinCard">
           <div class="pin-meta">
@@ -312,7 +376,7 @@
       <div id="liveAnnouncer" class="visually-hidden" aria-live="polite"></div>
     </div>
 
-    <script defer src="live.js?v=4"></script>
+    <script defer src="live.js?v=6"></script>
     <script defer src="sw-register.js?v=1"></script>
   </body>
 </html>

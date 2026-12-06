@@ -139,7 +139,16 @@
     document.querySelector(".control-dock"),
   ];
 
-  const soundToggleBtn = document.getElementById("soundToggleBtn");
+  const soundControl = document.getElementById("soundControl");
+  const soundMenuBtn = document.getElementById("soundMenuBtn");
+  const soundMenuIcon = document.getElementById("soundMenuIcon");
+  const soundBtnLabel = document.getElementById("soundBtnLabel");
+  const soundDropdown = document.getElementById("soundDropdown");
+  const soundSwitchBtn = document.getElementById("soundSwitchBtn");
+  const soundSwitchState = document.getElementById("soundSwitchState");
+  const volumeSlider = document.getElementById("volumeSlider");
+  const volumeValue = document.getElementById("volumeValue");
+  const soundDuckNote = document.getElementById("soundDuckNote");
   const zenToggleBtn = document.getElementById("zenToggleBtn");
   const lanternBtn = document.getElementById("lanternBtn");
   const starBtn = document.getElementById("starBtn");
@@ -156,6 +165,13 @@
   const pomoStartBtn = document.getElementById("pomoStartBtn");
   const pomoResetBtn = document.getElementById("pomoResetBtn");
   const pomoSkipBtn = document.getElementById("pomoSkipBtn");
+  const pomoDoneModal = document.getElementById("pomoDoneModal");
+  const pomoDoneKicker = document.getElementById("pomoDoneKicker");
+  const pomoDoneTitle = document.getElementById("pomoDoneTitle");
+  const pomoDoneMessage = document.getElementById("pomoDoneMessage");
+  const pomoDoneNext = document.getElementById("pomoDoneNext");
+  const pomoConfirmBtn = document.getElementById("pomoConfirmBtn");
+  const pomoConfirmStartBtn = document.getElementById("pomoConfirmStartBtn");
 
   const drawerToggleBtn = document.getElementById("drawerToggleBtn");
   const envDrawer = document.getElementById("envDrawer");
@@ -270,8 +286,18 @@
 
   // Audio state (default ON, aktif otomatis saat interaksi pertama)
   let soundEnabled = true;
+  let userVolume = 0.8;
+  let lastNonZeroVolume = 0.8;
+  const POMO_DUCK_FACTOR = 0.25;
   let audioCtx = null;
-  let masterGain = null;
+  let programGain = null;
+  let volumeGain = null;
+  let dryGateGain = null;
+  let reverbSendGain = null;
+  let reverbConvolver = null;
+  let reverbWetGain = null;
+  let sfxGain = null;
+  let mutePauseTimer = null;
   let musicMasterGain = null;
   let noiseSource = null;
   let rainFilter = null;
@@ -318,6 +344,7 @@
     endTimeMs: 0,
     completedFocusCount: 0,
     hasStarted: false,
+    awaitingConfirm: false,
   };
 
   /* ---------------- Utilitas ---------------- */
@@ -1075,18 +1102,161 @@
     deck.el.volume = 1;
   }
 
+  function userVolumeToGain(vol) {
+    const clamped = clamp(vol, 0, 1);
+    if (clamped <= 0) return 0.0001;
+    return Math.pow(clamped, 1.2);
+  }
+
+  function createReverbImpulse(context, durationSec = 2.8, decay = 2.7) {
+    const rate = context.sampleRate;
+    const len = Math.max(1, Math.floor(rate * durationSec));
+    const impulse = context.createBuffer(2, len, rate);
+    const preDelaySamples = Math.floor(rate * 0.024);
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        if (i < preDelaySamples) {
+          data[i] = 0;
+          continue;
+        }
+        const t = (i - preDelaySamples) / Math.max(1, len - preDelaySamples);
+        const attack = Math.min(1, (i - preDelaySamples) / (rate * 0.03));
+        const env = Math.pow(1 - t, decay) * attack;
+        const white = Math.random() * 2 - 1;
+        lp += 0.22 * (white - lp);
+        data[i] = lp * env * 0.65;
+      }
+    }
+    return impulse;
+  }
+
+  function fadeParamDownToUp(param, target, durationSec) {
+    if (!audioCtx || !param) return;
+    const now = audioCtx.currentTime;
+    const safeTarget = Math.max(0.0001, target);
+    const curVal = clamp(param.value, 0.0001, Math.max(safeTarget, 1));
+    const dur = Math.max(0.15, durationSec);
+
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(curVal, now);
+
+    if (curVal < safeTarget * 0.08) {
+      param.linearRampToValueAtTime(Math.max(0.0001, safeTarget * 0.05), now + dur * 0.2);
+      param.linearRampToValueAtTime(Math.max(0.0001, safeTarget * 0.22), now + dur * 0.45);
+      param.linearRampToValueAtTime(Math.max(0.0001, safeTarget * 0.58), now + dur * 0.72);
+      param.linearRampToValueAtTime(safeTarget, now + dur);
+    } else {
+      const remainFrac = clamp(1 - curVal / safeTarget, 0.15, 1);
+      const remDur = Math.max(0.45, dur * remainFrac);
+      param.linearRampToValueAtTime(curVal + (safeTarget - curVal) * 0.36, now + remDur * 0.5);
+      param.linearRampToValueAtTime(safeTarget, now + remDur);
+    }
+  }
+
+  function applyUserVolume(immediate = false) {
+    if (!audioCtx || !volumeGain) return;
+    const now = audioCtx.currentTime;
+    const target = userVolumeToGain(userVolume);
+    volumeGain.gain.cancelScheduledValues(now);
+    if (immediate) {
+      volumeGain.gain.setValueAtTime(target, now);
+    } else {
+      volumeGain.gain.setTargetAtTime(target, now, 0.04);
+    }
+    applySfxGain(immediate);
+  }
+
+  function applySfxGain(immediate = false) {
+    if (!audioCtx || !sfxGain) return;
+    const now = audioCtx.currentTime;
+    const target = soundEnabled ? userVolumeToGain(userVolume) : 0.0001;
+    sfxGain.gain.cancelScheduledValues(now);
+    if (immediate) {
+      sfxGain.gain.setValueAtTime(target, now);
+    } else {
+      sfxGain.gain.setTargetAtTime(target, now, 0.04);
+    }
+  }
+
+  function applyProgramDucking(ducked) {
+    if (!audioCtx || !programGain) return;
+    const now = audioCtx.currentTime;
+    const target = ducked ? POMO_DUCK_FACTOR : 1.0;
+    const dur = ducked ? 0.6 : 1.1;
+    const curVal = clamp(programGain.gain.value, 0.0001, 1.0);
+    programGain.gain.cancelScheduledValues(now);
+    programGain.gain.setValueAtTime(curVal, now);
+    programGain.gain.linearRampToValueAtTime(target, now + dur);
+  }
+
   function ensureAudio() {
     if (!audioCtx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return null;
       audioCtx = new Ctx();
-      masterGain = audioCtx.createGain();
-      masterGain.gain.value = soundEnabled ? 0.85 : 0;
-      masterGain.connect(audioCtx.destination);
+
+      programGain = audioCtx.createGain();
+      programGain.gain.value = pomo.awaitingConfirm ? POMO_DUCK_FACTOR : 1.0;
+
+      volumeGain = audioCtx.createGain();
+      volumeGain.gain.value = userVolumeToGain(userVolume);
+
+      dryGateGain = audioCtx.createGain();
+      dryGateGain.gain.value = 0.0001;
+
+      reverbSendGain = audioCtx.createGain();
+      reverbSendGain.gain.value = 0.0001;
+
+      reverbConvolver = audioCtx.createConvolver();
+      reverbConvolver.buffer = createReverbImpulse(audioCtx, 2.8, 2.7);
+
+      const convolverMix = audioCtx.createGain();
+      convolverMix.gain.value = 0.72;
+
+      const echoDelay = audioCtx.createDelay(1.0);
+      echoDelay.delayTime.value = 0.26;
+
+      const echoFilter = audioCtx.createBiquadFilter();
+      echoFilter.type = "lowpass";
+      echoFilter.frequency.value = 1450;
+
+      const echoFeedback = audioCtx.createGain();
+      echoFeedback.gain.value = 0.42;
+
+      const echoMix = audioCtx.createGain();
+      echoMix.gain.value = 0.34;
+
+      reverbWetGain = audioCtx.createGain();
+      reverbWetGain.gain.value = 1.0;
+
+      sfxGain = audioCtx.createGain();
+      sfxGain.gain.value = soundEnabled ? userVolumeToGain(userVolume) : 0.0001;
+      sfxGain.connect(audioCtx.destination);
+
+      programGain.connect(volumeGain);
+      volumeGain.connect(dryGateGain);
+      dryGateGain.connect(audioCtx.destination);
+
+      volumeGain.connect(reverbSendGain);
+      reverbSendGain.connect(reverbConvolver);
+      reverbConvolver.connect(convolverMix);
+      convolverMix.connect(reverbWetGain);
+
+      reverbSendGain.connect(echoDelay);
+      echoDelay.connect(echoFilter);
+      echoFilter.connect(echoFeedback);
+      echoFeedback.connect(echoDelay);
+      echoFilter.connect(echoMix);
+      echoMix.connect(reverbWetGain);
+
+      reverbWetGain.connect(audioCtx.destination);
 
       musicMasterGain = audioCtx.createGain();
-      musicMasterGain.gain.value = 1;
-      musicMasterGain.connect(masterGain);
+      musicMasterGain.gain.value = 1.0;
+      musicMasterGain.connect(programGain);
 
       attachDeckToAudio(deckA);
       attachDeckToAudio(deckB);
@@ -1125,9 +1295,13 @@
       windGain = audioCtx.createGain();
       windGain.gain.value = 0;
 
-      noiseSource.connect(rainFilter).connect(rainGain).connect(masterGain);
-      noiseSource.connect(windFilter).connect(windGain).connect(masterGain);
+      noiseSource.connect(rainFilter).connect(rainGain).connect(programGain);
+      noiseSource.connect(windFilter).connect(windGain).connect(programGain);
       noiseSource.start();
+
+      if (soundEnabled) {
+        fadeParamDownToUp(dryGateGain.gain, 1.0, 1.4);
+      }
     }
 
     if (audioCtx.state === "suspended" && soundEnabled) {
@@ -1141,15 +1315,11 @@
   }
 
   function syncAudioAmbience() {
-    if (!audioCtx || !masterGain || !rainGain || !windGain) return;
+    if (!audioCtx || !rainGain || !windGain) return;
     const now = audioCtx.currentTime;
     const s = activeScene;
-    if (!soundEnabled || !s) {
-      masterGain.gain.setTargetAtTime(0, now, 0.08);
-      return;
-    }
+    if (!soundEnabled || !s) return;
 
-    masterGain.gain.setTargetAtTime(0.85, now, 0.08);
     const rainTarget = s.rainIntensity > 0.03 ? 0.03 + s.rainIntensity * 0.18 : 0;
     const rainCutoff = 700 + s.rainIntensity * 2200;
     rainGain.gain.setTargetAtTime(rainTarget, now, 0.25);
@@ -1178,11 +1348,7 @@
 
   function fadeDeckIn(deck, targetVol, durationSec) {
     if (!audioCtx || !deck.gainNode) return;
-    const now = audioCtx.currentTime;
-    deck.gainNode.gain.cancelScheduledValues(now);
-    deck.gainNode.gain.setValueAtTime(0.0001, now);
-    deck.gainNode.gain.linearRampToValueAtTime(targetVol * 0.26, now + durationSec * 0.45);
-    deck.gainNode.gain.linearRampToValueAtTime(targetVol, now + durationSec);
+    fadeParamDownToUp(deck.gainNode.gain, targetVol, durationSec);
   }
 
   function clearLoopGap() {
@@ -1191,6 +1357,38 @@
       loopGapTimer = null;
     }
     pendingLoopTrackId = null;
+  }
+
+  function clearMutePauseTimer() {
+    if (mutePauseTimer !== null) {
+      clearTimeout(mutePauseTimer);
+      mutePauseTimer = null;
+    }
+  }
+
+  function pauseDeckPreservingPosition(deck) {
+    if (!deck) return;
+    if (deck.pauseTimer) {
+      clearTimeout(deck.pauseTimer);
+      deck.pauseTimer = null;
+    }
+    deck.fadingOutForLoop = false;
+    deck.loopStartedNext = false;
+    deck.el.pause();
+    const dur = deck.el.duration;
+    if (Number.isFinite(dur) && dur > 0 && deck.el.currentTime >= dur - 1.2) {
+      deck.trackId = null;
+    }
+  }
+
+  function canResumeDeck(deck, track) {
+    if (!deck || !track || deck.trackId !== track.id) return false;
+    const resolvedSrc = new URL(track.src, window.location.href).href;
+    if (deck.el.src !== resolvedSrc) return false;
+    if (deck.el.ended) return false;
+    const dur = deck.el.duration;
+    if (Number.isFinite(dur) && dur > 0 && deck.el.currentTime >= dur - 1.0) return false;
+    return deck.el.currentTime > 0 || !deck.el.paused;
   }
 
   function fadeDeckOut(deck, durationSec, pauseAfter = true, onPaused = null) {
@@ -1217,11 +1415,23 @@
     }
   }
 
+  function primeTrackBuffer(deck, track) {
+    if (!deck || !track) return;
+    const resolvedSrc = new URL(track.src, window.location.href).href;
+    deck.el.preload = "auto";
+    if (deck.el.src !== resolvedSrc) {
+      deck.el.src = track.src;
+      deck.el.load();
+    }
+  }
+
   function scheduleLoopAfterGap(finishedDeck) {
     if (!soundEnabled || finishedDeck !== activeDeck) return;
     clearLoopGap();
     const upcoming = selectScheduledTrack(activeScene || computeActiveSnapshot());
     pendingLoopTrackId = upcoming.id;
+    const standby = activeDeck === deckA ? deckB : deckA;
+    primeTrackBuffer(standby, upcoming);
     const gapMs = typeof upcoming.loopGapMs === "number" ? upcoming.loopGapMs : MUSIC_LOOP_GAP_MS;
     loopGapTimer = setTimeout(() => {
       loopGapTimer = null;
@@ -1231,6 +1441,44 @@
       activeDeck = activeDeck === deckA ? deckB : deckA;
       startDeckWithTrack(activeDeck, nextTrack, 2.6);
     }, gapMs);
+  }
+
+  function resumeDeck(deck, track) {
+    clearLoopGap();
+    if (deck.pauseTimer) {
+      clearTimeout(deck.pauseTimer);
+      deck.pauseTimer = null;
+    }
+    deck.fadingOutForLoop = false;
+    deck.loopStartedNext = false;
+    deck.trackId = track.id;
+
+    if (audioCtx && deck.gainNode) {
+      const now = audioCtx.currentTime;
+      const curVal = Math.max(0.0001, deck.gainNode.gain.value);
+      deck.gainNode.gain.cancelScheduledValues(now);
+      deck.gainNode.gain.setValueAtTime(curVal, now);
+      deck.gainNode.gain.linearRampToValueAtTime(track.baseVolume, now + 0.08);
+    }
+
+    const playPromise = deck.el.play();
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise
+        .then(() => {
+          if (!soundEnabled || deck.trackId !== track.id || deck.fadingOutForLoop || deck.el.paused) {
+            return;
+          }
+          if (audioCtx && deck.gainNode && deck.gainNode.gain.value < track.baseVolume * 0.95) {
+            const now = audioCtx.currentTime;
+            deck.gainNode.gain.cancelScheduledValues(now);
+            deck.gainNode.gain.setValueAtTime(Math.max(0.0001, deck.gainNode.gain.value), now);
+            deck.gainNode.gain.linearRampToValueAtTime(track.baseVolume, now + 0.08);
+          }
+        })
+        .catch(() => {
+          // Biarkan trackId & posisi agar bisa dicoba ulang pada interaksi berikutnya
+        });
+    }
   }
 
   function startDeckWithTrack(deck, track, fadeInSec) {
@@ -1243,12 +1491,15 @@
     deck.loopStartedNext = false;
     deck.trackId = track.id;
 
+    deck.el.preload = "auto";
     const resolvedSrc = new URL(track.src, window.location.href).href;
     if (deck.el.src !== resolvedSrc) {
       deck.el.src = track.src;
     }
     try {
-      deck.el.currentTime = 0;
+      if (deck.el.currentTime > 0) {
+        deck.el.currentTime = 0;
+      }
     } catch {
       // Abaikan bila metadata belum siap
     }
@@ -1309,7 +1560,8 @@
     });
   });
 
-  function syncMusicSchedule(forceStart = false) {
+  function syncMusicSchedule(forceStart = false, options = {}) {
+    const fromUnmute = Boolean(options && options.fromUnmute);
     const s = activeScene || computeActiveSnapshot();
     const nextTrack = selectScheduledTrack(s);
     currentScheduledTrack = nextTrack;
@@ -1319,7 +1571,12 @@
 
     if (!soundEnabled) return;
     if (forceStart) ensureAudio();
-    if (!audioCtx) return;
+    if (!audioCtx) {
+      if (activeDeck.el.paused && !canResumeDeck(activeDeck, nextTrack)) {
+        primeTrackBuffer(activeDeck, nextTrack);
+      }
+      return;
+    }
 
     if (loopGapTimer !== null) {
       if (!forceStart && pendingLoopTrackId === nextTrack.id) {
@@ -1332,18 +1589,24 @@
       return;
     }
 
+    if (fromUnmute && canResumeDeck(activeDeck, nextTrack)) {
+      resumeDeck(activeDeck, nextTrack);
+      return;
+    }
+
     if (activeDeck.trackId === nextTrack.id && !activeDeck.el.paused && !activeDeck.fadingOutForLoop) {
       return;
     }
 
+    const fadeSec = fromUnmute ? 0.35 : 2.6;
     if (!activeDeck.el.paused && activeDeck.trackId) {
       const outgoing = activeDeck;
       const incoming = activeDeck === deckA ? deckB : deckA;
       fadeDeckOut(outgoing, 1.8, true);
       activeDeck = incoming;
-      startDeckWithTrack(activeDeck, nextTrack, 2.4);
+      startDeckWithTrack(activeDeck, nextTrack, fromUnmute ? 0.35 : 2.4);
     } else {
-      startDeckWithTrack(activeDeck, nextTrack, 2.6);
+      startDeckWithTrack(activeDeck, nextTrack, fadeSec);
     }
   }
 
@@ -1352,7 +1615,7 @@
   }
 
   function playTone(freq, dur, type, peakGain, delay = 0, attack = 0.01) {
-    if (!soundEnabled || !audioCtx || !masterGain) return;
+    if (!soundEnabled || !audioCtx || !sfxGain) return;
     const start = audioCtx.currentTime + delay;
     const osc = audioCtx.createOscillator();
     const g = audioCtx.createGain();
@@ -1363,7 +1626,7 @@
     g.gain.linearRampToValueAtTime(peakGain, start + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
 
-    osc.connect(g).connect(masterGain);
+    osc.connect(g).connect(sfxGain);
     osc.start(start);
     osc.stop(start + dur + 0.03);
   }
@@ -1376,7 +1639,7 @@
   }
 
   function playWaterDrop(x) {
-    if (!soundEnabled || !ensureAudio()) return;
+    if (!soundEnabled || !ensureAudio() || !sfxGain) return;
     const ratio = clamp(x / Math.max(1, viewW), 0, 0.999);
     const midi = PENTATONIC_MIDI[Math.floor(ratio * 6)] - 12;
     const start = audioCtx.currentTime;
@@ -1391,7 +1654,7 @@
     g.gain.linearRampToValueAtTime(0.11, start + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0001, start + 0.38);
 
-    osc.connect(g).connect(masterGain);
+    osc.connect(g).connect(sfxGain);
     osc.start(start);
     osc.stop(start + 0.4);
   }
@@ -1419,12 +1682,12 @@
   function playPomodoroBell() {
     if (!soundEnabled || !ensureAudio()) return;
     [69, 72, 77].forEach((m, i) => {
-      playTone(midiToFreq(m), 1.4, "sine", 0.085, i * 0.14, 0.02);
+      playTone(midiToFreq(m), 1.4, "sine", 0.1, i * 0.14, 0.02);
     });
   }
 
   function playThunderRumble() {
-    if (!soundEnabled || !audioCtx || !masterGain || !noiseSource) return;
+    if (!soundEnabled || !audioCtx || !programGain || !noiseSource) return;
     const now = audioCtx.currentTime;
     const bufLen = Math.floor(audioCtx.sampleRate * 1.8);
     const buf = audioCtx.createBuffer(1, bufLen, audioCtx.sampleRate);
@@ -1449,12 +1712,12 @@
     g.gain.linearRampToValueAtTime(0.28, now + 0.14);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 1.75);
 
-    src.connect(filter).connect(g).connect(masterGain);
+    src.connect(filter).connect(g).connect(programGain);
     src.start(now);
   }
 
   function playCatMeow() {
-    if (!soundEnabled || !ensureAudio()) return;
+    if (!soundEnabled || !ensureAudio() || !sfxGain) return;
     const now = audioCtx.currentTime;
     if (catAudioBuffers.length > 0) {
       if (activeCatSource && activeCatGain) {
@@ -1473,7 +1736,7 @@
       src.buffer = buf;
       src.playbackRate.value = 0.98 + Math.random() * 0.05;
       g.gain.setValueAtTime(0.42, now);
-      src.connect(g).connect(masterGain);
+      src.connect(g).connect(sfxGain);
 
       activeCatSource = src;
       activeCatGain = g;
@@ -1491,43 +1754,138 @@
     playTone(580, 0.18, "triangle", 0.08, 0, 0.015);
   }
 
-  function updateSoundButtonUI() {
-    soundToggleBtn.setAttribute("aria-pressed", String(soundEnabled));
-    soundToggleBtn.classList.toggle("is-active", soundEnabled);
-    soundToggleBtn.setAttribute(
-      "aria-label",
-      soundEnabled ? "Matikan suara ambient" : "Aktifkan suara ambient"
-    );
-    soundToggleBtn.innerHTML = soundEnabled
-      ? `<svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-          <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-          <path d="M18.8 5.8a9 9 0 0 1 0 12.4" />
-        </svg>
-        <span class="hud-pill-text">Suara: Hidup</span>`
-      : `<svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-          <line x1="22" y1="9" x2="16" y2="15" />
-          <line x1="16" y1="9" x2="22" y2="15" />
-        </svg>
-        <span class="hud-pill-text">Suara: Mati</span>`;
+  function getSoundIconMarkup(isOn, pct) {
+    if (!isOn || pct <= 0) {
+      return '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><line x1="22" y1="9" x2="16" y2="15" /><line x1="16" y1="9" x2="22" y2="15" />';
+    }
+    if (pct < 50) {
+      return '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.5 8.5a5 5 0 0 1 0 7" />';
+    }
+    return '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M18.8 5.8a9 9 0 0 1 0 12.4" />';
+  }
+
+  function updateSoundUI() {
+    const pct = Math.round(clamp(userVolume, 0, 1) * 100);
+    const effectiveOn = soundEnabled && pct > 0;
+
+    if (soundMenuBtn) {
+      soundMenuBtn.classList.toggle("is-active", effectiveOn);
+      soundMenuBtn.setAttribute(
+        "aria-label",
+        soundEnabled
+          ? `Pengaturan suara: Hidup, volume ${pct}%`
+          : "Pengaturan suara: Mati"
+      );
+    }
+    if (soundMenuIcon) {
+      soundMenuIcon.innerHTML = getSoundIconMarkup(soundEnabled, pct);
+    }
+    if (soundBtnLabel) {
+      soundBtnLabel.textContent = soundEnabled ? `Suara \u00b7 ${pct}%` : "Suara: Mati";
+    }
+    if (soundSwitchBtn) {
+      soundSwitchBtn.classList.toggle("is-on", soundEnabled);
+      soundSwitchBtn.setAttribute("aria-checked", String(soundEnabled));
+    }
+    if (soundSwitchState) {
+      soundSwitchState.textContent = soundEnabled ? "Hidup" : "Mati";
+      soundSwitchState.classList.toggle("is-off", !soundEnabled);
+    }
+    if (volumeSlider) {
+      volumeSlider.value = String(pct);
+    }
+    if (volumeValue) {
+      volumeValue.textContent = `${pct}%`;
+    }
+    if (soundDuckNote) {
+      soundDuckNote.hidden = !pomo.awaitingConfirm;
+    }
+  }
+
+  function setSoundMenuOpen(open) {
+    if (!soundDropdown || !soundMenuBtn) return;
+    const isOpen = Boolean(open);
+    soundDropdown.hidden = !isOpen;
+    soundMenuBtn.setAttribute("aria-expanded", String(isOpen));
+  }
+
+  function setSoundEnabled(nextEnabled) {
+    const targetEnabled = Boolean(nextEnabled);
+    if (targetEnabled === soundEnabled) return;
+
+    clearMutePauseTimer();
+
+    if (targetEnabled) {
+      if (userVolume <= 0) {
+        userVolume = lastNonZeroVolume > 0 ? lastNonZeroVolume : 0.8;
+      }
+      soundEnabled = true;
+      ensureAudio();
+
+      if (audioCtx && reverbSendGain) {
+        const now = audioCtx.currentTime;
+        const curSend = Math.max(0.0001, reverbSendGain.gain.value);
+        reverbSendGain.gain.cancelScheduledValues(now);
+        reverbSendGain.gain.setValueAtTime(curSend, now);
+        reverbSendGain.gain.linearRampToValueAtTime(0.0001, now + 0.08);
+      }
+
+      applyUserVolume(true);
+      syncAudioAmbience();
+
+      if (audioCtx && dryGateGain) {
+        fadeParamDownToUp(dryGateGain.gain, 1.0, 2.2);
+      }
+
+      syncMusicSchedule(true, { fromUnmute: true });
+    } else {
+      soundEnabled = false;
+      clearLoopGap();
+
+      if (audioCtx && dryGateGain && reverbSendGain) {
+        const now = audioCtx.currentTime;
+        const curDry = clamp(dryGateGain.gain.value, 0.0001, 1.0);
+        const curSend = clamp(reverbSendGain.gain.value, 0.0001, 1.0);
+
+        reverbSendGain.gain.cancelScheduledValues(now);
+        reverbSendGain.gain.setValueAtTime(curSend, now);
+        reverbSendGain.gain.linearRampToValueAtTime(0.75, now + 0.12);
+        reverbSendGain.gain.linearRampToValueAtTime(0.68, now + 0.28);
+        reverbSendGain.gain.linearRampToValueAtTime(0.0001, now + 0.78);
+
+        dryGateGain.gain.cancelScheduledValues(now);
+        dryGateGain.gain.setValueAtTime(curDry, now);
+        dryGateGain.gain.linearRampToValueAtTime(Math.min(curDry, 0.35), now + 0.25);
+        dryGateGain.gain.linearRampToValueAtTime(0.0001, now + 0.68);
+
+        if (sfxGain) {
+          const curSfx = clamp(sfxGain.gain.value, 0.0001, 1.0);
+          sfxGain.gain.cancelScheduledValues(now);
+          sfxGain.gain.setValueAtTime(curSfx, now);
+          sfxGain.gain.linearRampToValueAtTime(0.0001, now + 0.18);
+        }
+
+        mutePauseTimer = setTimeout(() => {
+          mutePauseTimer = null;
+          if (!soundEnabled) {
+            pauseDeckPreservingPosition(deckA);
+            pauseDeckPreservingPosition(deckB);
+          }
+        }, 740);
+      } else {
+        pauseDeckPreservingPosition(deckA);
+        pauseDeckPreservingPosition(deckB);
+      }
+
+      if (nowPlayingLine) nowPlayingLine.hidden = true;
+    }
+
+    updateSoundUI();
+    announce(soundEnabled ? "Suara dan musik dilanjutkan halus" : "Suara dimatikan dengan gema halus");
   }
 
   function toggleSound() {
-    soundEnabled = !soundEnabled;
-    if (soundEnabled) {
-      ensureAudio();
-      syncAudioAmbience();
-      syncMusicSchedule(true);
-    } else {
-      clearLoopGap();
-      fadeDeckOut(deckA, 0.45, true);
-      fadeDeckOut(deckB, 0.45, true);
-      syncAudioAmbience();
-      if (nowPlayingLine) nowPlayingLine.hidden = true;
-    }
-    updateSoundButtonUI();
-    announce(soundEnabled ? "Suara ambient dan musik diaktifkan" : "Suara ambient dimatikan");
+    setSoundEnabled(!soundEnabled);
   }
 
   /* ---------------- Render Kanvas ---------------- */
@@ -2369,7 +2727,43 @@
 
   /* ---------------- Kontrol UI, Lokasi, Pomodoro & Pintasan Keyboard ---------------- */
 
-  soundToggleBtn.addEventListener("click", toggleSound);
+  if (soundMenuBtn) {
+    soundMenuBtn.addEventListener("click", () => {
+      setSoundMenuOpen(soundDropdown ? soundDropdown.hidden : false);
+    });
+  }
+
+  document.addEventListener("pointerdown", (e) => {
+    if (
+      soundDropdown &&
+      !soundDropdown.hidden &&
+      soundControl &&
+      e.target instanceof Node &&
+      !soundControl.contains(e.target)
+    ) {
+      setSoundMenuOpen(false);
+    }
+  });
+
+  if (soundSwitchBtn) {
+    soundSwitchBtn.addEventListener("click", toggleSound);
+  }
+
+  if (volumeSlider) {
+    volumeSlider.addEventListener("input", (e) => {
+      const nextPct = clamp(parseInt(e.target.value, 10) || 0, 0, 100);
+      userVolume = nextPct / 100;
+      if (userVolume > 0) {
+        lastNonZeroVolume = userVolume;
+      }
+      if (!soundEnabled && userVolume > 0) {
+        setSoundEnabled(true);
+        return;
+      }
+      applyUserVolume(false);
+      updateSoundUI();
+    });
+  }
 
   if (locQuickToggle) {
     locQuickToggle.addEventListener("click", () => {
@@ -2434,6 +2828,50 @@
       : "Piscok — Live Interactive Scene";
   }
 
+  function openPomoDoneModal(finishedPhase, nextPhase) {
+    pomo.awaitingConfirm = true;
+    applyProgramDucking(true);
+    setSoundMenuOpen(false);
+    updateSoundUI();
+
+    const finishedLabel = POMO_LABELS[finishedPhase] || "Fokus";
+    const nextLabel = POMO_LABELS[nextPhase] || "Fokus";
+
+    if (pomoDoneKicker) pomoDoneKicker.textContent = "POMODORO SELESAI";
+    if (pomoDoneTitle) pomoDoneTitle.textContent = `Sesi ${finishedLabel} Selesai`;
+    if (pomoDoneMessage) {
+      pomoDoneMessage.textContent =
+        finishedPhase === "focus"
+          ? "Waktunya rehat sejenak. Volume lagu & suara hujan diturunkan ke 25% sampai kamu menekan konfirmasi."
+          : "Waktu istirahat telah usai. Volume lagu & suara hujan diturunkan ke 25% sampai kamu menekan konfirmasi.";
+    }
+    if (pomoDoneNext) {
+      pomoDoneNext.textContent = `Berikutnya: ${nextLabel} (${formatClockMMSS(POMO_DURATIONS[nextPhase])})`;
+    }
+    if (pomoConfirmStartBtn) {
+      pomoConfirmStartBtn.textContent = "Konfirmasi & Mulai";
+    }
+    if (pomoDoneModal) {
+      pomoDoneModal.hidden = false;
+    }
+    if (pomoConfirmBtn) {
+      pomoConfirmBtn.focus();
+    }
+  }
+
+  function confirmPomoDone(startNext = false) {
+    pomo.awaitingConfirm = false;
+    applyProgramDucking(false);
+    if (pomoDoneModal) {
+      pomoDoneModal.hidden = true;
+    }
+    updateSoundUI();
+    if (startNext && !pomo.running) {
+      togglePomodoroStart();
+    }
+    announce("Konfirmasi diterima. Volume musik dan hujan kembali normal.");
+  }
+
   function setPomoPanelOpen(open) {
     if (!pomoPanel || !pomoToggleBtn) return;
     pomoPanel.hidden = !open;
@@ -2447,6 +2885,7 @@
 
   function setPomodoroPhase(nextPhase) {
     if (!POMO_DURATIONS[nextPhase]) return;
+    if (pomo.awaitingConfirm) confirmPomoDone(false);
     pomo.phase = nextPhase;
     pomo.running = false;
     pomo.hasStarted = false;
@@ -2459,6 +2898,7 @@
       pomo.remainingSec = Math.max(0, Math.ceil((pomo.endTimeMs - Date.now()) / 1000));
       pomo.running = false;
     } else {
+      if (pomo.awaitingConfirm) confirmPomoDone(false);
       pomo.running = true;
       pomo.hasStarted = true;
       pomo.endTimeMs = Date.now() + pomo.remainingSec * 1000;
@@ -2467,6 +2907,7 @@
   }
 
   function resetPomodoro() {
+    if (pomo.awaitingConfirm) confirmPomoDone(false);
     pomo.running = false;
     pomo.hasStarted = false;
     pomo.remainingSec = POMO_DURATIONS[pomo.phase];
@@ -2498,10 +2939,11 @@
     }
     if (nextRemaining <= 0) {
       const finishedPhase = pomo.phase;
+      advancePomodoroPhase(true);
+      openPomoDoneModal(finishedPhase, pomo.phase);
       playPomodoroBell();
       releaseLantern(viewW * 0.5, waterY - 24, false, false);
-      advancePomodoroPhase(true);
-      announce(`${POMO_LABELS[finishedPhase]} selesai. Siap lanjut ke ${POMO_LABELS[pomo.phase]}.`);
+      announce(`${POMO_LABELS[finishedPhase]} selesai. Volume diturunkan ke 25% hingga dikonfirmasi.`);
     }
   }
 
@@ -2529,6 +2971,12 @@
   if (pomoSkipBtn) {
     pomoSkipBtn.addEventListener("click", () => advancePomodoroPhase(false));
   }
+  if (pomoConfirmBtn) {
+    pomoConfirmBtn.addEventListener("click", () => confirmPomoDone(false));
+  }
+  if (pomoConfirmStartBtn) {
+    pomoConfirmStartBtn.addEventListener("click", () => confirmPomoDone(true));
+  }
 
   function setZenMode(nextZen) {
     isZen = nextZen;
@@ -2541,6 +2989,9 @@
     );
     const txt = zenToggleBtn.querySelector(".hud-pill-text");
     if (txt) txt.textContent = isZen ? "Tampilkan" : "Zen";
+    if (isZen) {
+      setSoundMenuOpen(false);
+    }
     if (isZen && !envDrawer.hidden) {
       envDrawer.hidden = true;
       drawerToggleBtn.setAttribute("aria-expanded", "false");
@@ -2608,10 +3059,38 @@
 
   document.addEventListener("keydown", (e) => {
     if (locked) return;
+
+    if (e.key === "Escape") {
+      if (pomoDoneModal && !pomoDoneModal.hidden) {
+        confirmPomoDone(false);
+        return;
+      }
+      if (soundDropdown && !soundDropdown.hidden) {
+        setSoundMenuOpen(false);
+        if (soundMenuBtn) soundMenuBtn.focus();
+        return;
+      }
+      if (isZen) setZenMode(false);
+      else if (pomoPanel && !pomoPanel.hidden) {
+        setPomoPanelOpen(false);
+      } else if (!envDrawer.hidden) {
+        envDrawer.hidden = true;
+        drawerToggleBtn.setAttribute("aria-expanded", "false");
+      }
+      return;
+    }
+
     if (e.target instanceof Element && e.target.matches("input, textarea, select")) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     const key = e.key.toLowerCase();
+    if (key === "m") {
+      toggleSound();
+      return;
+    }
+
+    if (pomoDoneModal && !pomoDoneModal.hidden) return;
+
     if (key in KEY_CHIME_MAP) {
       const idx = KEY_CHIME_MAP[key];
       const x = viewW * (0.12 + (idx / 7) * 0.76);
@@ -2627,18 +3106,8 @@
     } else if (key === "r") {
       const nextIdx = (WEATHER_PRESETS.indexOf(env.weatherPreset) + 1) % WEATHER_PRESETS.length;
       setWeatherPreset(WEATHER_PRESETS[nextIdx]);
-    } else if (key === "m") {
-      toggleSound();
     } else if (key === "h") {
       setZenMode(!isZen);
-    } else if (e.key === "Escape") {
-      if (isZen) setZenMode(false);
-      else if (pomoPanel && !pomoPanel.hidden) {
-        setPomoPanelOpen(false);
-      } else if (!envDrawer.hidden) {
-        envDrawer.hidden = true;
-        drawerToggleBtn.setAttribute("aria-expanded", "false");
-      }
     } else if (e.code === "Space") {
       if (e.target instanceof Element && e.target.closest("button, a")) return;
       e.preventDefault();
@@ -2803,7 +3272,7 @@
   const initialClk = getLocationClock();
   env.simQuarter = initialClk.hours * 4 + Math.floor(initialClk.minutes / 15);
   timeSlider.value = String(env.simQuarter);
-  updateSoundButtonUI();
+  updateSoundUI();
   renderPomodoroUI();
   syncEnvironmentUI();
   preloadCatBytes();
