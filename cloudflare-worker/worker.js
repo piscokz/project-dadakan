@@ -1,13 +1,12 @@
 /**
  * ============================================================
- * Piscok — Cloudflare Worker Proxy (Opsi A)
- * Menerima event dari piscokz.github.io -> kirim instan ke:
+ * Piscok — Cloudflare Worker Proxy (Mode Hemat — Telegram/Discord)
+ * Menerima event ringan dari piscokz.github.io -> kirim instan ke:
  *   - Telegram Bot (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID)
- *   - Discord Webhook (DISCORD_WEBHOOK_URL)
- *   - Google Sheets Web App (GOOGLE_SHEETS_URL, opsional)
+ *   - Discord Webhook (DISCORD_WEBHOOK_URL, opsional)
  *
- * Semua token & webhook disimpan sebagai Secret di Cloudflare
- * (JANGAN pernah menaruh token langsung di kode ini / GitHub).
+ * Google Sheets dinonaktifkan agar eksekusi Worker & jaringan
+ * seminimal mungkin. Semua token disimpan sebagai Secret di Cloudflare.
  * ============================================================
  */
 
@@ -16,7 +15,6 @@ const ALLOWED_EVENTS = new Set([
   "pin_unlocked",
   "pomo_done",
   "game_finished",
-  "session_summary",
 ]);
 
 const DEFAULT_ALLOWED_ORIGINS = ["https://piscokz.github.io"];
@@ -25,7 +23,6 @@ const DEFAULT_NOTIFY_EVENTS = [
   "pin_unlocked",
   "pomo_done",
   "game_finished",
-  "session_summary",
 ];
 
 const BOT_UA_RE =
@@ -139,8 +136,6 @@ function getEventMeta(eventName) {
       return { emoji: "🍅", label: "Pomodoro Selesai", color: 0xc084fc };
     case "game_finished":
       return { emoji: "🎹", label: "Nocturne Keys Selesai", color: 0x38bdf8 };
-    case "session_summary":
-      return { emoji: "👋", label: "Sesi Selesai", color: 0x94a3b8 };
     case "visit":
     default:
       return { emoji: "✨", label: "Kunjungan Masuk", color: 0x2dd4bf };
@@ -181,9 +176,6 @@ function buildTelegramHtml(info) {
     const music = [info.mood, info.track].filter(Boolean).join(" · ");
     lines.push(`🎵 <b>Musik:</b> ${escapeHtml(music)}`);
   }
-  if (typeof info.durationSec === "number") {
-    lines.push(`⏱ <b>Durasi:</b> ${info.durationSec} detik`);
-  }
   if (info.extra) {
     lines.push(`📝 <b>Info:</b> ${escapeHtml(info.extra)}`);
   }
@@ -222,9 +214,6 @@ function buildDiscordPayload(info) {
   if (info.track || info.mood) {
     const music = [info.mood, info.track].filter(Boolean).join(" · ");
     fields.push({ name: "Musik", value: music, inline: true });
-  }
-  if (typeof info.durationSec === "number") {
-    fields.push({ name: "Durasi", value: `${info.durationSec} detik`, inline: true });
   }
   if (info.extra) {
     fields.push({ name: "Info Tambahan", value: info.extra, inline: false });
@@ -270,25 +259,6 @@ async function sendDiscord(env, info) {
   });
 }
 
-async function forwardToGoogleSheets(env, rawPayload, cfNet) {
-  const sheetsUrl = cleanStr(env && env.GOOGLE_SHEETS_URL, 300);
-  if (!sheetsUrl) return;
-
-  const forwarded = {
-    ...rawPayload,
-    city: cfNet.city,
-    geo: cfNet.geo,
-    isp: cfNet.isp,
-  };
-
-  await fetch(sheetsUrl, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify(forwarded),
-    redirect: "follow",
-  });
-}
-
 export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
@@ -296,7 +266,7 @@ export default {
 
     // Health check ringan via GET
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
-      return new Response(JSON.stringify({ ok: true, service: "piscok-notify" }), {
+      return new Response(JSON.stringify({ ok: true, service: "piscok-notify", mode: "hemat" }), {
         status: 200,
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
       });
@@ -374,10 +344,6 @@ export default {
       locationPreset: cleanStr(data.locationPreset, 60),
       mood: cleanStr(data.mood, 24),
       track: cleanStr(data.track, 100),
-      durationSec:
-        typeof data.durationSec === "number" && Number.isFinite(data.durationSec)
-          ? Math.max(0, Math.round(data.durationSec))
-          : undefined,
       extra: cleanStr(data.extra, 160),
     };
 
@@ -388,13 +354,14 @@ export default {
       tasks.push(sendTelegram(env, info));
       tasks.push(sendDiscord(env, info));
     }
-    tasks.push(forwardToGoogleSheets(env, data, cfNet));
 
-    const delivery = Promise.allSettled(tasks);
-    if (ctx && typeof ctx.waitUntil === "function") {
-      ctx.waitUntil(delivery);
-    } else {
-      await delivery;
+    if (tasks.length) {
+      const delivery = Promise.allSettled(tasks);
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(delivery);
+      } else {
+        await delivery;
+      }
     }
 
     return new Response("ok", { status: 200, headers: corsHeaders(origin) });

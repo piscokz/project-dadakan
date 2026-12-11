@@ -1,24 +1,25 @@
 /* ============================================================
-   Piscok — Google Sheets Auto Access Logger (Non-Blocking)
-   Dipakai di index.html, dashboard.html, dan nocturne-keys.html
+   Piscok — Notifikasi Akses Otomatis (Mode Hemat Jaringan)
+   Kirim ringan & non-blocking ke Cloudflare Worker (Telegram/Discord):
+   - visit       : maks 1x per sesi (ditunda saat browser idle)
+   - pin_unlocked: maks 1x per sesi saat PIN 2404 terbuka
+   - pomo_done   : saat sesi Pomodoro selesai
+   - game_finished: saat lagu Nocturne Keys selesai
+   - Otomatis nonaktif saat offline atau mode Hemat Data (saveData)
    ============================================================ */
 
 (() => {
   "use strict";
 
-  // ------------------------------------------------------------
-  // KONFIGURASI — URL Cloudflare Worker Proxy (Opsi A) atau Web App Apps Script:
-  // Worker akan meneruskan log secara paralel ke Telegram/Discord + Google Sheets.
-  // Biarkan kosong ("") jika belum diaktifkan (aman, 0 error).
-  // ------------------------------------------------------------
   const DEFAULT_CONFIG = {
     endpointUrl: "https://piscok-notify.fariyd001.workers.dev",
     siteKey: "piscok-v1",
     ignoreWebdriver: true,
+    visitDelayMs: 1500,
   };
 
   const SESSION_ID_KEY = "piscok_log_sid_v1";
-  const ONCE_PREFIX = "piscok_log_once_v1:";
+  const ONCE_PREFIX = "piscok_log_once_v2:";
   const VISIT_COUNT_KEY = "piscok_visit_count_v1";
   const VISIT_COUNTED_SESSION_KEY = "piscok_visit_counted_v1";
   const ENTRY_SOURCE_KEY = "piscok_entry_source_v1";
@@ -41,12 +42,28 @@
         override && typeof override.ignoreWebdriver === "boolean"
           ? override.ignoreWebdriver
           : DEFAULT_CONFIG.ignoreWebdriver,
+      visitDelayMs:
+        override && typeof override.visitDelayMs === "number" && Number.isFinite(override.visitDelayMs)
+          ? Math.max(0, override.visitDelayMs)
+          : DEFAULT_CONFIG.visitDelayMs,
     };
+  }
+
+  function isNetworkRestricted() {
+    try {
+      if (typeof navigator === "undefined" || !navigator) return false;
+      if (navigator.onLine === false) return true;
+      if (navigator.connection && navigator.connection.saveData === true) return true;
+    } catch {
+      // Abaikan jika properti dibatasi
+    }
+    return false;
   }
 
   function isEnabled() {
     const cfg = getConfig();
     if (!cfg.endpointUrl || !/^https?:\/\//i.test(cfg.endpointUrl)) return false;
+    if (isNetworkRestricted()) return false;
     if (cfg.ignoreWebdriver) {
       try {
         if (navigator && navigator.webdriver) return false;
@@ -238,17 +255,23 @@
     }
   }
 
-  function hasSentOnce(pageName, eventName) {
+  function buildOnceKey(eventName, pageName, scope) {
+    return scope === "page"
+      ? `${ONCE_PREFIX}${pageName}:${eventName}`
+      : `${ONCE_PREFIX}session:${eventName}`;
+  }
+
+  function hasSentOnce(eventName, pageName, scope) {
     try {
-      return sessionStorage.getItem(`${ONCE_PREFIX}${pageName}:${eventName}`) === "1";
+      return sessionStorage.getItem(buildOnceKey(eventName, pageName, scope)) === "1";
     } catch {
       return false;
     }
   }
 
-  function markSentOnce(pageName, eventName) {
+  function markSentOnce(eventName, pageName, scope) {
     try {
-      sessionStorage.setItem(`${ONCE_PREFIX}${pageName}:${eventName}`, "1");
+      sessionStorage.setItem(buildOnceKey(eventName, pageName, scope), "1");
     } catch {
       // Abaikan jika sessionStorage tidak tersedia
     }
@@ -256,9 +279,6 @@
 
   let contextProvider = null;
   let activated = false;
-  let summarySent = false;
-  let visibleSinceMs = null;
-  let accumulatedVisibleMs = 0;
 
   function setContextProvider(fn) {
     contextProvider = typeof fn === "function" ? fn : null;
@@ -274,15 +294,7 @@
     }
   }
 
-  function getActiveDurationSec() {
-    let total = accumulatedVisibleMs;
-    if (visibleSinceMs !== null) {
-      total += Math.max(0, Date.now() - visibleSinceMs);
-    }
-    return Math.max(0, Math.round(total / 1000));
-  }
-
-  function sendPayload(payload, useBeacon) {
+  function sendPayload(payload) {
     const cfg = getConfig();
     if (!isEnabled()) return false;
 
@@ -296,18 +308,6 @@
       source: resolveEntrySource(),
       ...payload,
     });
-
-    // Pakai Content-Type text/plain agar Google Apps Script tidak kena CORS preflight OPTIONS
-    if (useBeacon && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
-      try {
-        const blob = new Blob([body], { type: "text/plain;charset=utf-8" });
-        if (navigator.sendBeacon(cfg.endpointUrl, blob)) {
-          return true;
-        }
-      } catch {
-        // Fallback ke fetch di bawah
-      }
-    }
 
     if (typeof fetch === "function") {
       try {
@@ -333,8 +333,9 @@
 
     const pageName = resolvePageName();
     if (options && options.oncePerSession) {
-      if (hasSentOnce(pageName, eventName)) return false;
-      markSentOnce(pageName, eventName);
+      const scope = options.scope === "page" ? "page" : "session";
+      if (hasSentOnce(eventName, pageName, scope)) return false;
+      markSentOnce(eventName, pageName, scope);
     }
 
     const ctx = readContext();
@@ -345,38 +346,36 @@
       track: overrides.track ?? ctx.track ?? "",
       extra: overrides.extra ?? ctx.extra ?? "",
     };
-    if (typeof overrides.durationSec === "number" && Number.isFinite(overrides.durationSec)) {
-      payload.durationSec = Math.max(0, Math.round(overrides.durationSec));
-    }
 
-    return sendPayload(payload, Boolean(options && options.useBeacon));
+    return sendPayload(payload);
   }
 
-  function sendSessionSummary() {
-    if (!activated || summarySent) return;
-    if (visibleSinceMs !== null) {
-      accumulatedVisibleMs += Math.max(0, Date.now() - visibleSinceMs);
-      visibleSinceMs = null;
-    }
-    summarySent = true;
-    track(
-      "session_summary",
-      { durationSec: getActiveDurationSec() },
-      { useBeacon: true }
-    );
+  function scheduleIdleVisit() {
+    const cfg = getConfig();
+    const dispatch = () => {
+      if (document.hidden) return;
+      track("visit", {}, { oncePerSession: true, scope: "session" });
+    };
+
+    // Tunda agar detik pertama 100% diprioritaskan untuk kanvas, cuaca & musik
+    setTimeout(() => {
+      if (document.hidden) return;
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(dispatch, { timeout: 2500 });
+      } else {
+        dispatch();
+      }
+    }, cfg.visitDelayMs);
   }
 
   function onPageActivated() {
     if (activated) return;
     activated = true;
-    summarySent = false;
-    accumulatedVisibleMs = 0;
-    visibleSinceMs = document.hidden ? null : Date.now();
-
-    // Tunda 1 tick agar skrip halaman (live.js / rhythm.js) sempat mendaftarkan contextProvider
-    setTimeout(() => {
-      track("visit", {}, { oncePerSession: true });
-    }, 60);
+    // Pastikan sumber masuk & visitCount terekam di sesi pertama meski belum kirim jaringan
+    if (isEnabled()) {
+      resolveEntrySource();
+      scheduleIdleVisit();
+    }
   }
 
   if (document.prerendering) {
@@ -386,27 +385,6 @@
   } else {
     onPageActivated();
   }
-
-  document.addEventListener("visibilitychange", () => {
-    if (!activated) return;
-    if (document.hidden) {
-      sendSessionSummary();
-    } else if (visibleSinceMs === null) {
-      visibleSinceMs = Date.now();
-    }
-  });
-
-  window.addEventListener("pagehide", () => {
-    sendSessionSummary();
-  });
-
-  window.addEventListener("pageshow", (e) => {
-    if (e && e.persisted) {
-      summarySent = false;
-      accumulatedVisibleMs = 0;
-      visibleSinceMs = document.hidden ? null : Date.now();
-    }
-  });
 
   window.PiscokLogger = {
     isEnabled,

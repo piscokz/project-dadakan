@@ -7,11 +7,10 @@ compatibility_date = "2026-01-01"
 ALLOWED_ORIGINS = "https://piscokz.github.io"
 # Harus sama dengan siteKey di sheets-logger.js
 SITE_KEY = "piscok-v1"
-# Event yang memicu notif ke Telegram/Discord (Google Sheets tetap menerima semua event)
-NOTIFY_EVENTS = "visit,pin_unlocked,pomo_done,game_finished,session_summary"
+# Event Mode Hemat yang dikirim ke Telegram/Discord
+NOTIFY_EVENTS = "visit,pin_unlocked,pomo_done,game_finished"
 
 # Secrets (atur via `wrangler secret put` atau Cloudflare Dashboard -> Settings -> Variables & Secrets):
-# - TELEGRAM_BOT_TOKEN   (opsional, untuk notif Telegram)
-# - TELEGRAM_CHAT_ID     (opsional, ID chat Telegram tujuan)
+# - TELEGRAM_BOT_TOKEN   (untuk notif Telegram)
+# - TELEGRAM_CHAT_ID     (ID chat Telegram tujuan)
 # - DISCORD_WEBHOOK_URL  (opsional, URL webhook channel Discord)
-# - GOOGLE_SHEETS_URL    (opsional, URL Web App Google Apps Script untuk teruskan log ke Access_Log)
