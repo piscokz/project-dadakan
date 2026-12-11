@@ -205,6 +205,14 @@
   // Pada halaman katalog utama, cukup tampilkan skor terbaik lalu hentikan inisialisasi arena
   if (!canvas || !ctx) {
     refreshBestDisplays();
+    if (window.PiscokLogger) {
+      window.PiscokLogger.setContextProvider(() => {
+        const overall = readBestRecords().overall;
+        return {
+          extra: overall ? `Katalog · Best Nocturne ${overall.score} (${overall.grade})` : "Katalog Mini Game",
+        };
+      });
+    }
     return;
   }
 
@@ -611,6 +619,12 @@
     resMiss.textContent = String(counts.miss);
 
     gameLiveStatus.textContent = `Lagu selesai. Skor ${score}, akurasi ${accuracy} persen, nilai ${grade}.`;
+    if (window.PiscokLogger) {
+      window.PiscokLogger.track("game_finished", {
+        track: "Nocturne in F Major",
+        extra: `Skor ${score} · Akurasi ${accuracy}% · Nilai ${grade} · Kombo ${maxCombo} · ${speed}x`,
+      });
+    }
     if (typeof resultDialog.showModal === "function") {
       resultDialog.showModal();
     }
@@ -1011,6 +1025,13 @@
     new ResizeObserver(resizeCanvas).observe(canvasStage);
   } else {
     window.addEventListener("resize", resizeCanvas);
+  }
+
+  if (window.PiscokLogger) {
+    window.PiscokLogger.setContextProvider(() => ({
+      track: "Nocturne in F Major",
+      extra: `Tempo ${speed}x · Skor ${score} · Status ${state}`,
+    }));
   }
 
   preloadCatBytes();

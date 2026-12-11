@@ -3421,6 +3421,11 @@
       openPomoDoneModal(finishedPhase, pomo.phase);
       playPomodoroBell();
       releaseLantern(viewW * 0.5, waterY - 24, false, false);
+      if (window.PiscokLogger) {
+        window.PiscokLogger.track("pomo_done", {
+          extra: `Selesai ${POMO_LABELS[finishedPhase] || finishedPhase} · Total Fokus ${pomo.completedFocusCount}`,
+        });
+      }
       announce(`${POMO_LABELS[finishedPhase]} selesai. Volume diturunkan ke 25% hingga dikonfirmasi.`);
     }
   }
@@ -3644,6 +3649,10 @@
       setPomoPanelOpen(true);
     }
 
+    if (window.PiscokLogger) {
+      window.PiscokLogger.track("pin_unlocked", {}, { oncePerSession: true });
+    }
+
     announce("Akses terbuka. Selamat datang di Piscok.");
   }
 
@@ -3780,6 +3789,24 @@
   updateSoundUI();
   renderPomodoroUI();
   syncEnvironmentUI();
+  if (window.PiscokLogger) {
+    window.PiscokLogger.setContextProvider(() => {
+      const snap = activeScene || computeActiveSnapshot();
+      const loc = getActiveLocation();
+      const activeTrack =
+        activeDeck && !activeDeck.el.paused ? getTrackById(activeDeck.trackId) : null;
+      const trackObj = activeTrack || currentScheduledTrack;
+      const modeText = isSimulationMode() ? "Simulasi" : "LIVE";
+      const soundText = soundEnabled ? `ON ${Math.round(clamp(userVolume, 0, 1) * 100)}%` : "Mati";
+      const gateText = locked ? "PIN Terkunci" : "Terbuka";
+      return {
+        locationPreset: loc ? loc.city : "",
+        mood: selectScheduledMood(snap),
+        track: trackObj ? trackObj.title : "",
+        extra: `${gateText} · ${modeText} · Suara ${soundText} · Pomo ${pomo.completedFocusCount}`,
+      };
+    });
+  }
   preloadCatBytes();
   loadTrackCatalog();
   syncAnimationLoop();

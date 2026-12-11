@@ -2,7 +2,7 @@
    Service Worker — Precache aset inti agar interaksi bebas jeda
    ============================================================ */
 
-const CORE_VERSION = "v14";
+const CORE_VERSION = "v15";
 const CORE_CACHE = `dadakan-core-${CORE_VERSION}`;
 const FONT_CACHE = "dadakan-fonts-v1";
 const KEEP_CACHES = new Set([CORE_CACHE, FONT_CACHE]);
@@ -14,10 +14,11 @@ const CORE_ASSETS = [
   "./dashboard.html",
   "./nocturne-keys.html",
   "./tracks.json",
+  "./sheets-logger.js?v=1",
   "./live.css?v=5",
-  "./live.js?v=10",
+  "./live.js?v=11",
   "./dashboard.css?v=3",
-  "./rhythm.js?v=4",
+  "./rhythm.js?v=5",
   "./cat-1.mp3",
   "./cat-2.mp3",
   "./cat-3.mp3",
@@ -95,12 +96,23 @@ async function staleWhileRevalidate(request, cacheName, maxEntries) {
 }
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(CORE_CACHE)
-      .then((cache) => cache.addAll(CORE_ASSETS))
-      .then(() => self.skipWaiting())
-  );
+  const tasks = [
+    caches.open(CORE_CACHE).then((cache) => cache.addAll(CORE_ASSETS)),
+  ];
+  if (typeof event.addRoutes === "function") {
+    try {
+      const routeResult = event.addRoutes({
+        condition: { requestMethod: "POST" },
+        source: "network",
+      });
+      if (routeResult && typeof routeResult.then === "function") {
+        tasks.push(routeResult.catch(() => {}));
+      }
+    } catch {
+      // Abaikan jika browser belum mendukung Static Routing API
+    }
+  }
+  event.waitUntil(Promise.all(tasks).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
