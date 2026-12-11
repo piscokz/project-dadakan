@@ -12,7 +12,8 @@
   // Biarkan kosong ("") jika belum diaktifkan (aman, 0 error).
   // ------------------------------------------------------------
   const DEFAULT_CONFIG = {
-    endpointUrl: "",
+    endpointUrl:
+      "https://script.google.com/macros/s/AKfycbxPct08xqV_rRQ42vtm4cK9o9eAsZgHMhmR2OAUvG02iNKweSFy1nDcIXOtfsCr92drTQ/exec",
     siteKey: "piscok-v1",
     ignoreWebdriver: true,
   };
