@@ -118,13 +118,17 @@ function isRateLimited(key, windowMs = 12000) {
   return false;
 }
 
-function getGeoLabel(request) {
+function getCfNetworkInfo(request) {
   const cf = request && request.cf;
-  if (!cf || typeof cf !== "object") return "";
-  const parts = [cf.city, cf.region, cf.country]
-    .map((v) => cleanStr(v, 40))
-    .filter(Boolean);
-  return parts.join(", ");
+  if (!cf || typeof cf !== "object") {
+    return { city: "", geo: "", isp: "" };
+  }
+  const city = cleanStr(cf.city, 40);
+  const region = cleanStr(cf.region, 40);
+  const country = cleanStr(cf.country, 16);
+  const geo = [city, region, country].filter(Boolean).join(", ");
+  const isp = cleanStr(cf.asOrganization, 64);
+  return { city, geo, isp };
 }
 
 function getEventMeta(eventName) {
@@ -145,14 +149,30 @@ function getEventMeta(eventName) {
 
 function buildTelegramHtml(info) {
   const meta = getEventMeta(info.event);
+  const visitBadge = typeof info.visitCount === "number" ? ` (#${info.visitCount})` : "";
   const lines = [
-    `${meta.emoji} <b>Piscok — ${escapeHtml(meta.label)}</b>`,
+    `${meta.emoji} <b>Piscok — ${escapeHtml(meta.label)}${escapeHtml(visitBadge)}</b>`,
     `🕒 <b>Waktu:</b> ${escapeHtml(info.timeWib)}`,
     `📄 <b>Halaman:</b> <code>${escapeHtml(info.page)}</code>`,
-    `📱 <b>Perangkat:</b> ${escapeHtml(info.device || "-")}`,
   ];
+  if (typeof info.visitCount === "number") {
+    lines.push(`🔁 <b>Kunjungan:</b> Ke-${info.visitCount}`);
+  }
+  if (info.source) {
+    lines.push(`🔗 <b>Sumber Link:</b> ${escapeHtml(info.source)}`);
+  }
+  if (info.osBrowser) {
+    lines.push(`💻 <b>OS / Browser:</b> ${escapeHtml(info.osBrowser)}`);
+  }
+  lines.push(`📱 <b>Perangkat:</b> ${escapeHtml(info.device || "-")}`);
+  if (info.city) {
+    lines.push(`🏙 <b>Kota:</b> ${escapeHtml(info.city)}`);
+  }
   if (info.geo) {
-    lines.push(`📍 <b>Wilayah (IP):</b> ${escapeHtml(info.geo)}`);
+    lines.push(`📍 <b>Wilayah:</b> ${escapeHtml(info.geo)}`);
+  }
+  if (info.isp) {
+    lines.push(`🌐 <b>ISP:</b> ${escapeHtml(info.isp)}`);
   }
   if (info.locationPreset) {
     lines.push(`🌤 <b>Cuaca Preset:</b> ${escapeHtml(info.locationPreset)}`);
@@ -173,12 +193,28 @@ function buildTelegramHtml(info) {
 
 function buildDiscordPayload(info) {
   const meta = getEventMeta(info.event);
+  const visitBadge = typeof info.visitCount === "number" ? ` (#${info.visitCount})` : "";
   const fields = [
     { name: "Halaman", value: `\`${info.page}\``, inline: true },
     { name: "Perangkat", value: info.device || "-", inline: true },
   ];
+  if (typeof info.visitCount === "number") {
+    fields.push({ name: "Kunjungan", value: `Ke-${info.visitCount}`, inline: true });
+  }
+  if (info.source) {
+    fields.push({ name: "Sumber Link", value: info.source, inline: true });
+  }
+  if (info.osBrowser) {
+    fields.push({ name: "OS / Browser", value: info.osBrowser, inline: true });
+  }
+  if (info.city) {
+    fields.push({ name: "Kota", value: info.city, inline: true });
+  }
   if (info.geo) {
-    fields.push({ name: "Wilayah (IP)", value: info.geo, inline: true });
+    fields.push({ name: "Wilayah", value: info.geo, inline: true });
+  }
+  if (info.isp) {
+    fields.push({ name: "ISP", value: info.isp, inline: true });
   }
   if (info.locationPreset) {
     fields.push({ name: "Cuaca Preset", value: info.locationPreset, inline: true });
@@ -197,7 +233,7 @@ function buildDiscordPayload(info) {
   return {
     embeds: [
       {
-        title: `${meta.emoji} Piscok — ${meta.label}`,
+        title: `${meta.emoji} Piscok — ${meta.label}${visitBadge}`,
         color: meta.color,
         fields,
         footer: { text: `${info.timeWib} · Sesi ${info.sessionId}` },
@@ -234,14 +270,16 @@ async function sendDiscord(env, info) {
   });
 }
 
-async function forwardToGoogleSheets(env, rawPayload, geo) {
+async function forwardToGoogleSheets(env, rawPayload, cfNet) {
   const sheetsUrl = cleanStr(env && env.GOOGLE_SHEETS_URL, 300);
   if (!sheetsUrl) return;
 
-  const forwarded = { ...rawPayload };
-  if (geo) {
-    forwarded.extra = forwarded.extra ? `${geo} · ${forwarded.extra}` : geo;
-  }
+  const forwarded = {
+    ...rawPayload,
+    city: cfNet.city,
+    geo: cfNet.geo,
+    isp: cfNet.isp,
+  };
 
   await fetch(sheetsUrl, {
     method: "POST",
@@ -316,14 +354,23 @@ export default {
       return new Response("rate_limited", { status: 200, headers: corsHeaders(origin) });
     }
 
-    const geo = getGeoLabel(request);
+    const cfNet = getCfNetworkInfo(request);
+    const visitCount =
+      typeof data.visitCount === "number" && Number.isFinite(data.visitCount) && data.visitCount >= 1
+        ? Math.round(data.visitCount)
+        : undefined;
     const info = {
       timeWib: formatWibTime(new Date()),
       sessionId,
+      visitCount,
       event: data.event,
       page,
       device: cleanStr(data.device, 40),
-      geo,
+      osBrowser: cleanStr(data.osBrowser, 50),
+      source: cleanStr(data.source, 60),
+      city: cfNet.city,
+      geo: cfNet.geo,
+      isp: cfNet.isp,
       locationPreset: cleanStr(data.locationPreset, 60),
       mood: cleanStr(data.mood, 24),
       track: cleanStr(data.track, 100),
@@ -341,7 +388,7 @@ export default {
       tasks.push(sendTelegram(env, info));
       tasks.push(sendDiscord(env, info));
     }
-    tasks.push(forwardToGoogleSheets(env, data, geo));
+    tasks.push(forwardToGoogleSheets(env, data, cfNet));
 
     const delivery = Promise.allSettled(tasks);
     if (ctx && typeof ctx.waitUntil === "function") {

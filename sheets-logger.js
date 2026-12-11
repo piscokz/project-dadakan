@@ -19,6 +19,9 @@
 
   const SESSION_ID_KEY = "piscok_log_sid_v1";
   const ONCE_PREFIX = "piscok_log_once_v1:";
+  const VISIT_COUNT_KEY = "piscok_visit_count_v1";
+  const VISIT_COUNTED_SESSION_KEY = "piscok_visit_counted_v1";
+  const ENTRY_SOURCE_KEY = "piscok_entry_source_v1";
 
   function getConfig() {
     const override =
@@ -70,16 +73,155 @@
       const w = Math.round(window.innerWidth || 0);
       const h = Math.round(window.innerHeight || 0);
       const ua = (navigator && navigator.userAgent) || "";
+      const isIPadTouch = /Macintosh/i.test(ua) && navigator && navigator.maxTouchPoints > 1;
       let kind = "Desktop";
       if (/Mobi|Android.*Mobile|iPhone|iPod/i.test(ua) || (w > 0 && w <= 640)) {
         kind = "Mobile";
-      } else if (/iPad|Tablet|Android/i.test(ua) || (w > 640 && w <= 1024)) {
+      } else if (isIPadTouch || /iPad|Tablet|Android/i.test(ua) || (w > 640 && w <= 1024)) {
         kind = "Tablet";
       }
       return w > 0 && h > 0 ? `${kind} (${w}x${h})` : kind;
     } catch {
       return "Unknown";
     }
+  }
+
+  function detectOsBrowser() {
+    try {
+      const ua = (navigator && navigator.userAgent) || "";
+      const maxTouch = (navigator && navigator.maxTouchPoints) || 0;
+
+      let os = "Unknown OS";
+      if (/iPad/i.test(ua) || (/Macintosh/i.test(ua) && maxTouch > 1)) {
+        os = "iPadOS";
+      } else if (/iPhone|iPod/i.test(ua)) {
+        os = "iOS";
+      } else if (/Android/i.test(ua)) {
+        os = "Android";
+      } else if (/Windows/i.test(ua)) {
+        os = "Windows";
+      } else if (/Mac OS X|Macintosh/i.test(ua)) {
+        os = "macOS";
+      } else if (/CrOS/i.test(ua)) {
+        os = "ChromeOS";
+      } else if (/Linux/i.test(ua)) {
+        os = "Linux";
+      }
+
+      let browser = "Browser";
+      const isBrave = Boolean(
+        navigator && navigator.brave && typeof navigator.brave.isBrave === "function"
+      );
+      if (isBrave) {
+        browser = "Brave";
+      } else if (/EdgA?|EdgiOS/i.test(ua)) {
+        browser = "Edge";
+      } else if (/OPR\/|Opera/i.test(ua)) {
+        browser = "Opera";
+      } else if (/SamsungBrowser\//i.test(ua)) {
+        browser = "Samsung Internet";
+      } else if (/UCBrowser\//i.test(ua)) {
+        browser = "UC Browser";
+      } else if (/Firefox\/|FxiOS\//i.test(ua)) {
+        browser = "Firefox";
+      } else if (/CriOS\//i.test(ua)) {
+        browser = "Chrome";
+      } else if (/Chrome\//i.test(ua)) {
+        browser = "Chrome";
+      } else if (/Safari\//i.test(ua)) {
+        browser = "Safari";
+      }
+
+      return `${os} · ${browser}`;
+    } catch {
+      return "Unknown";
+    }
+  }
+
+  function mapReferrerLabel(refUrl) {
+    try {
+      const parsed = new URL(refUrl);
+      if (window.location && parsed.origin === window.location.origin) {
+        return "";
+      }
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      if (host.includes("instagram.com")) return "Instagram";
+      if (host.includes("whatsapp.com") || host === "wa.me") return "WhatsApp";
+      if (host === "t.me" || host.includes("telegram.org")) return "Telegram";
+      if (host === "t.co" || host.includes("twitter.com") || host === "x.com") return "X / Twitter";
+      if (host.includes("facebook.com") || host === "fb.com" || host === "fb.me") return "Facebook";
+      if (host.includes("tiktok.com")) return "TikTok";
+      if (host.includes("youtube.com") || host === "youtu.be") return "YouTube";
+      if (host.includes("google.")) return "Google";
+      if (host.includes("github.com")) return "GitHub";
+      if (host.includes("line.me")) return "LINE";
+      return host.slice(0, 48);
+    } catch {
+      return "";
+    }
+  }
+
+  function resolveEntrySource() {
+    try {
+      const saved = sessionStorage.getItem(ENTRY_SOURCE_KEY);
+      if (saved) return saved;
+    } catch {
+      // Lanjut deteksi langsung
+    }
+
+    let source = "";
+    try {
+      const search = (window.location && window.location.search) || "";
+      if (search && typeof URLSearchParams === "function") {
+        const params = new URLSearchParams(search);
+        const paramVal =
+          params.get("utm_source") || params.get("from") || params.get("ref") || params.get("src");
+        if (paramVal && paramVal.trim()) {
+          source = `Link: ${paramVal.trim().slice(0, 40)}`;
+        }
+      }
+    } catch {
+      // Abaikan error parsing query
+    }
+
+    if (!source) {
+      try {
+        const ref = (document && document.referrer) || "";
+        if (ref) {
+          source = mapReferrerLabel(ref);
+        }
+      } catch {
+        // Abaikan error referrer
+      }
+    }
+
+    if (!source) source = "Langsung";
+
+    try {
+      sessionStorage.setItem(ENTRY_SOURCE_KEY, source);
+    } catch {
+      // Abaikan jika sessionStorage dibatasi
+    }
+    return source;
+  }
+
+  function getVisitCount() {
+    let count = 1;
+    try {
+      const sessionCount = sessionStorage.getItem(VISIT_COUNTED_SESSION_KEY);
+      if (sessionCount) {
+        const parsed = parseInt(sessionCount, 10);
+        if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+      }
+      const prevRaw = localStorage.getItem(VISIT_COUNT_KEY);
+      const prev = parseInt(prevRaw || "0", 10);
+      count = Number.isFinite(prev) && prev >= 0 ? prev + 1 : 1;
+      localStorage.setItem(VISIT_COUNT_KEY, String(count));
+      sessionStorage.setItem(VISIT_COUNTED_SESSION_KEY, String(count));
+    } catch {
+      count = 1;
+    }
+    return count;
   }
 
   function getSessionId() {
@@ -147,8 +289,11 @@
     const body = JSON.stringify({
       key: cfg.siteKey,
       sessionId: getSessionId(),
+      visitCount: getVisitCount(),
       page: resolvePageName(),
       device: detectDeviceLabel(),
+      osBrowser: detectOsBrowser(),
+      source: resolveEntrySource(),
       ...payload,
     });
 

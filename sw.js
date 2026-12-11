@@ -2,7 +2,7 @@
    Service Worker — Precache aset inti agar interaksi bebas jeda
    ============================================================ */
 
-const CORE_VERSION = "v17";
+const CORE_VERSION = "v18";
 const CORE_CACHE = `dadakan-core-${CORE_VERSION}`;
 const FONT_CACHE = "dadakan-fonts-v1";
 const KEEP_CACHES = new Set([CORE_CACHE, FONT_CACHE]);
@@ -14,7 +14,7 @@ const CORE_ASSETS = [
   "./dashboard.html",
   "./nocturne-keys.html",
   "./tracks.json",
-  "./sheets-logger.js?v=3",
+  "./sheets-logger.js?v=4",
   "./live.css?v=5",
   "./live.js?v=11",
   "./dashboard.css?v=3",

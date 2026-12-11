@@ -27,6 +27,12 @@ const HEADERS = [
   "Lagu_Aktif",
   "Durasi_Detik",
   "Info_Tambahan",
+  "Kunjungan_Ke",
+  "OS_Browser",
+  "Sumber_Link",
+  "Kota",
+  "Wilayah",
+  "ISP",
 ];
 
 const ALLOWED_EVENTS = {
@@ -56,6 +62,13 @@ function getOrCreateLogSheet(ss) {
     sheet.appendRow(HEADERS);
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, HEADERS.length).setFontWeight("bold");
+  } else {
+    // Jika sheet lama baru punya 10 kolom, otomatis tambahkan header kolom baru di sebelah kanan
+    const lastCol = typeof sheet.getLastColumn === "function" ? sheet.getLastColumn() : HEADERS.length;
+    if (lastCol < HEADERS.length) {
+      const missing = HEADERS.slice(lastCol);
+      sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]).setFontWeight("bold");
+    }
   }
   return sheet;
 }
@@ -113,6 +126,10 @@ function doPost(e) {
         typeof data.durationSec === "number" && isFinite(data.durationSec)
           ? Math.max(0, Math.round(data.durationSec))
           : "";
+      const visitCount =
+        typeof data.visitCount === "number" && isFinite(data.visitCount) && data.visitCount >= 1
+          ? Math.round(data.visitCount)
+          : "";
 
       sheet.appendRow([
         timeWib,
@@ -125,6 +142,12 @@ function doPost(e) {
         safeCell(data.track, 100),
         durationSec,
         safeCell(data.extra, 160),
+        visitCount,
+        safeCell(data.osBrowser, 50),
+        safeCell(data.source, 60),
+        safeCell(data.city, 40),
+        safeCell(data.geo, 96),
+        safeCell(data.isp, 64),
       ]);
 
       if (NOTIFY_EMAIL && data.event === "pin_unlocked") {
@@ -133,8 +156,13 @@ function doPost(e) {
           "[Piscok] PIN Terbuka (" + timeWib + " WIB)",
           [
             "Waktu (WIB): " + timeWib,
+            "Kunjungan Ke: " + (visitCount || "-"),
             "Halaman: " + page,
+            "Sumber Link: " + safeCell(data.source, 60),
+            "OS / Browser: " + safeCell(data.osBrowser, 50),
             "Perangkat: " + safeCell(data.device, 40),
+            "Kota / Wilayah: " + safeCell(data.geo || data.city, 96),
+            "ISP: " + safeCell(data.isp, 64),
             "Lokasi Preset: " + safeCell(data.locationPreset, 60),
             "Mood / Lagu: " + safeCell(data.mood, 24) + " — " + safeCell(data.track, 100),
             "Info: " + safeCell(data.extra, 160),
