@@ -35,7 +35,7 @@ Buka `http://localhost:8000/`. Jangan buka lewat `file://` karena audio, Service
   - **Malam dengan potensi hujan > 70%**: `Cry — Cigarettes After Sex`
   - **Malam lainnya (18:00–04:59)**: `Anything You Want — Reality Club`
   - **Pagi–Siang (05:00–17:59)**: `hbd.mp3`
-  - Setiap lagu memakai fade-in, fade-out akhir lagu, jeda ~4 detik antar pengulangan (dan ~9 detik untuk `hbd.mp3`), serta crossfade perpindahan yang halus agar tidak mengagetkan.
+  - Setiap lagu memakai fade-in, fade-out akhir lagu, dan jeda ~4 detik antar pengulangan (atau ~9 detik untuk `hbd.mp3`); pada mode **LIVE**, jika jadwal lagu berubah saat lagu sedang berputar, lagu tetap diputar hingga selesai sebelum beralih ke lagu baru, sedangkan pada mode **Simulasi** perpindahan lagu langsung *crossfade* halus agar mudah dicoba.
 - **Fokus Pomodoro (`Fokus`)** — preset `25` / `5` / `15` menit dengan progress bar, mini-pill saat panel ditutup, serta pop-up konfirmasi saat waktu habis (volume lagu & hujan otomatis turun ke **25%** sampai tombol **Konfirmasi** ditekan, dan musik tetap berjalan saat berpindah tab).
 - **Interaksi Kanvas**: ketuk langit (nada pentatonik + percikan cahaya; ketuk ganda untuk lentera), usap langit atas (bintang jatuh & angin), ketuk/usap air (riak air), ketuk matahari/bulan/kucing di dermaga.
 - **Pintasan keyboard** (setelah terbuka):

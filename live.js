@@ -629,6 +629,10 @@
     };
   }
 
+  function isSimulationMode() {
+    return !env.isLiveTime || env.weatherPreset !== "live" || env.windOverride !== null;
+  }
+
   function syncEnvironmentUI() {
     const loc = getActiveLocation();
     const locW = getActiveLocWeather();
@@ -653,7 +657,7 @@
       }
       if (pinTzEl) pinTzEl.textContent = locW.tzLabel;
 
-      const isSim = !env.isLiveTime || env.weatherPreset !== "live" || env.windOverride !== null;
+      const isSim = isSimulationMode();
       modeLabel.textContent = isSim ? "SIMULASI" : "LIVE";
       modeLabel.classList.toggle("is-sim", isSim);
       drawerToggleBtn.classList.toggle("has-override", isSim);
@@ -1367,6 +1371,25 @@
     }
   }
 
+  function getTrackById(trackId) {
+    if (!trackId) return null;
+    return Object.values(MUSIC_TRACKS).find((track) => track.id === trackId) || null;
+  }
+
+  function updateNowPlayingUI(fallbackTrack = null) {
+    const playingTrack =
+      activeDeck && (!activeDeck.el.paused || activeDeck.fadingOutForLoop)
+        ? getTrackById(activeDeck.trackId)
+        : null;
+    const displayTrack = playingTrack || fallbackTrack || currentScheduledTrack;
+    if (nowPlayingText && displayTrack) {
+      nowPlayingText.textContent = displayTrack.title;
+    }
+    if (nowPlayingLine) {
+      nowPlayingLine.hidden = !soundEnabled || !displayTrack;
+    }
+  }
+
   function pauseDeckPreservingPosition(deck) {
     if (!deck) return;
     if (deck.pauseTimer) {
@@ -1382,14 +1405,17 @@
     }
   }
 
-  function canResumeDeck(deck, track) {
-    if (!deck || !track || deck.trackId !== track.id) return false;
+  function getResumableTrack(deck) {
+    if (!deck || !deck.trackId) return null;
+    const track = getTrackById(deck.trackId);
+    if (!track) return null;
     const resolvedSrc = new URL(track.src, window.location.href).href;
-    if (deck.el.src !== resolvedSrc) return false;
-    if (deck.el.ended) return false;
+    if (deck.el.src !== resolvedSrc) return null;
+    if (deck.el.ended) return null;
     const dur = deck.el.duration;
-    if (Number.isFinite(dur) && dur > 0 && deck.el.currentTime >= dur - 1.0) return false;
-    return deck.el.currentTime > 0 || !deck.el.paused;
+    if (Number.isFinite(dur) && dur > 0 && deck.el.currentTime >= dur - 1.0) return null;
+    if (deck.el.currentTime > 0 || !deck.el.paused) return track;
+    return null;
   }
 
   function fadeDeckOut(deck, durationSec, pauseAfter = true, onPaused = null) {
@@ -1431,6 +1457,7 @@
     clearLoopGap();
     const upcoming = selectScheduledTrack(activeScene || computeActiveSnapshot());
     pendingLoopTrackId = upcoming.id;
+    updateNowPlayingUI(upcoming);
     const standby = activeDeck === deckA ? deckB : deckA;
     primeTrackBuffer(standby, upcoming);
     const gapMs = typeof upcoming.loopGapMs === "number" ? upcoming.loopGapMs : MUSIC_LOOP_GAP_MS;
@@ -1463,6 +1490,7 @@
     }
 
     const playPromise = deck.el.play();
+    updateNowPlayingUI(track);
     if (playPromise && typeof playPromise.then === "function") {
       playPromise
         .then(() => {
@@ -1512,6 +1540,7 @@
     }
 
     const playPromise = deck.el.play();
+    updateNowPlayingUI(track);
     if (playPromise && typeof playPromise.then === "function") {
       playPromise
         .then(() => {
@@ -1563,52 +1592,80 @@
 
   function syncMusicSchedule(forceStart = false, options = {}) {
     const fromUnmute = Boolean(options && options.fromUnmute);
+    const waitUntilFinish = !isSimulationMode();
     const s = activeScene || computeActiveSnapshot();
     const nextTrack = selectScheduledTrack(s);
     currentScheduledTrack = nextTrack;
 
-    if (nowPlayingText) nowPlayingText.textContent = nextTrack.title;
-    if (nowPlayingLine) nowPlayingLine.hidden = !soundEnabled;
+    const resumableTrack = getResumableTrack(activeDeck);
+    const shouldResumeTrack = Boolean(
+      fromUnmute && resumableTrack && (waitUntilFinish || resumableTrack.id === nextTrack.id)
+    );
+    updateNowPlayingUI(shouldResumeTrack ? resumableTrack : nextTrack);
 
     if (!soundEnabled) return;
     if (forceStart) ensureAudio();
     if (!audioCtx) {
-      if (activeDeck.el.paused && !canResumeDeck(activeDeck, nextTrack)) {
+      if (activeDeck.el.paused && !resumableTrack) {
         primeTrackBuffer(activeDeck, nextTrack);
       }
       return;
     }
 
+    const standby = activeDeck === deckA ? deckB : deckA;
+
     if (loopGapTimer !== null) {
-      if (!forceStart && pendingLoopTrackId === nextTrack.id) {
+      if (!forceStart && (waitUntilFinish || pendingLoopTrackId === nextTrack.id)) {
+        if (pendingLoopTrackId !== nextTrack.id) {
+          pendingLoopTrackId = nextTrack.id;
+          if (standby.el.paused && !standby.pauseTimer) {
+            primeTrackBuffer(standby, nextTrack);
+          }
+        }
         return;
       }
       clearLoopGap();
     }
 
-    if (!forceStart && activeDeck.fadingOutForLoop && activeDeck.trackId === nextTrack.id) {
+    if (
+      !fromUnmute &&
+      activeDeck.fadingOutForLoop &&
+      activeDeck.trackId &&
+      (waitUntilFinish || (!forceStart && activeDeck.trackId === nextTrack.id))
+    ) {
+      if (activeDeck.trackId !== nextTrack.id && standby.el.paused && !standby.pauseTimer) {
+        primeTrackBuffer(standby, nextTrack);
+      }
       return;
     }
 
-    if (fromUnmute && canResumeDeck(activeDeck, nextTrack)) {
-      resumeDeck(activeDeck, nextTrack);
+    if (shouldResumeTrack) {
+      resumeDeck(activeDeck, resumableTrack);
+      if (resumableTrack.id !== nextTrack.id && standby.el.paused && !standby.pauseTimer) {
+        primeTrackBuffer(standby, nextTrack);
+      }
       return;
     }
 
-    if (activeDeck.trackId === nextTrack.id && !activeDeck.el.paused && !activeDeck.fadingOutForLoop) {
+    if (!activeDeck.el.paused && activeDeck.trackId) {
+      if (activeDeck.trackId === nextTrack.id && !activeDeck.fadingOutForLoop) {
+        return;
+      }
+      if (waitUntilFinish) {
+        if (activeDeck.trackId !== nextTrack.id && standby.el.paused && !standby.pauseTimer) {
+          primeTrackBuffer(standby, nextTrack);
+        }
+        return;
+      }
+      const outgoing = activeDeck;
+      fadeDeckOut(outgoing, 1.8, true);
+      activeDeck = standby;
+      startDeckWithTrack(activeDeck, nextTrack, fromUnmute ? 0.35 : 2.4);
       return;
     }
 
     const fadeSec = fromUnmute ? 0.35 : 2.6;
-    if (!activeDeck.el.paused && activeDeck.trackId) {
-      const outgoing = activeDeck;
-      const incoming = activeDeck === deckA ? deckB : deckA;
-      fadeDeckOut(outgoing, 1.8, true);
-      activeDeck = incoming;
-      startDeckWithTrack(activeDeck, nextTrack, fromUnmute ? 0.35 : 2.4);
-    } else {
-      startDeckWithTrack(activeDeck, nextTrack, fadeSec);
-    }
+    startDeckWithTrack(activeDeck, nextTrack, fadeSec);
   }
 
   function midiToFreq(midi) {
