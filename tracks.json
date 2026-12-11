@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "defaultLoopGapMs": 4000,
+  "prefetchLeadSec": 25,
+  "tracks": [
+    {
+      "id": "birthday-moon-halo",
+      "title": "Moon Halo",
+      "src": "moon_halo.flac",
+      "moods": ["birthdayHe"],
+      "baseVolume": 0.48
+    },
+    {
+      "id": "rainy-cry",
+      "title": "Cry — Cigarettes After Sex",
+      "src": "cry-cigarettes-after-sex-128-ytshorts.savetube.me.mp3",
+      "moods": ["rainyNight"],
+      "baseVolume": 0.46
+    },
+    {
+      "id": "night-anything-you-want",
+      "title": "Anything You Want — Reality Club",
+      "src": "reality-club-anything-you-want-official-lyric-video-128-ytshorts.savetube.me.mp3",
+      "moods": ["night"],
+      "baseVolume": 0.48
+    },
+    {
+      "id": "day-morning-melody",
+      "title": "Morning Melody",
+      "src": "hbd.mp3",
+      "moods": ["day"],
+      "baseVolume": 0.44,
+      "loopGapMs": 9000
+    }
+  ]
+}

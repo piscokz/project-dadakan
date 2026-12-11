@@ -27,32 +27,42 @@
   const WEATHER_REFRESH_MS = 10 * 60 * 1000;
   const CAT_SFX_PATHS = ["cat-1.mp3", "cat-2.mp3", "cat-3.mp3"];
 
-  const MUSIC_TRACKS = {
-    birthdayHe: {
-      id: "birthdayHe",
-      src: "moon_halo.flac",
-      title: "Moon Halo",
-      baseVolume: 0.48,
-    },
-    rainyNight: {
-      id: "rainyNight",
-      src: "cry-cigarettes-after-sex-128-ytshorts.savetube.me.mp3",
-      title: "Cry — Cigarettes After Sex",
-      baseVolume: 0.46,
-    },
-    night: {
-      id: "night",
-      src: "reality-club-anything-you-want-official-lyric-video-128-ytshorts.savetube.me.mp3",
-      title: "Anything You Want — Reality Club",
-      baseVolume: 0.48,
-    },
-    day: {
-      id: "day",
-      src: "hbd.mp3",
-      title: "Morning Melody",
-      baseVolume: 0.44,
-      loopGapMs: 9000,
-    },
+  const TRACK_CATALOG_URL = "tracks.json";
+  const FALLBACK_TRACK_CATALOG = {
+    version: 1,
+    defaultLoopGapMs: 4000,
+    prefetchLeadSec: 25,
+    tracks: [
+      {
+        id: "birthday-moon-halo",
+        title: "Moon Halo",
+        src: "moon_halo.flac",
+        moods: ["birthdayHe"],
+        baseVolume: 0.48,
+      },
+      {
+        id: "rainy-cry",
+        title: "Cry — Cigarettes After Sex",
+        src: "cry-cigarettes-after-sex-128-ytshorts.savetube.me.mp3",
+        moods: ["rainyNight"],
+        baseVolume: 0.46,
+      },
+      {
+        id: "night-anything-you-want",
+        title: "Anything You Want — Reality Club",
+        src: "reality-club-anything-you-want-official-lyric-video-128-ytshorts.savetube.me.mp3",
+        moods: ["night"],
+        baseVolume: 0.48,
+      },
+      {
+        id: "day-morning-melody",
+        title: "Morning Melody",
+        src: "hbd.mp3",
+        moods: ["day"],
+        baseVolume: 0.44,
+        loopGapMs: 9000,
+      },
+    ],
   };
 
   const POMO_DURATIONS = {
@@ -326,21 +336,34 @@
       trackId: null,
       fadingOutForLoop: false,
       loopStartedNext: false,
+      prefetchedNext: false,
       playConfirmed: false,
       fadeInStarted: false,
       pauseTimer: null,
     };
   }
 
-  const MUSIC_LOOP_GAP_MS = 4000;
+  let defaultLoopGapMs = FALLBACK_TRACK_CATALOG.defaultLoopGapMs;
+  let prefetchLeadSec = FALLBACK_TRACK_CATALOG.prefetchLeadSec;
+  let catalogLoaded = false;
+  let trackCatalog = [];
+  const trackById = new Map();
+  let tracksByMood = { birthdayHe: [], rainyNight: [], night: [], day: [] };
+  const moodQueues = { birthdayHe: [], rainyNight: [], night: [], day: [] };
+  let queuedNext = { mood: null, track: null };
+  let lastPlayedTrackId = null;
+
   const deckA = createMusicDeck("A");
   const deckB = createMusicDeck("B");
   let activeDeck = deckA;
   let musicMonitorId = null;
   let loopGapTimer = null;
+  let pendingLoopMood = null;
   let pendingLoopTrackId = null;
   let currentScheduledTrack = null;
   const prefetchedTrackSrcs = new Set();
+  let activePrefetchController = null;
+  let activePrefetchSrc = null;
 
   // State Pomodoro Focus Timer
   const pomo = {
@@ -1363,19 +1386,223 @@
     windFilter.frequency.setTargetAtTime(windFreq, now, 0.3);
   }
 
-  function selectScheduledTrack(snap) {
-    if (!snap) return MUSIC_TRACKS.night;
+  function isDataSaverEnabled() {
+    try {
+      return Boolean(navigator && navigator.connection && navigator.connection.saveData);
+    } catch {
+      return false;
+    }
+  }
+
+  function normalizeTrackEntry(raw, idx) {
+    if (!raw || typeof raw !== "object" || typeof raw.src !== "string" || !raw.src.trim()) {
+      return null;
+    }
+    const id =
+      typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `track-${idx + 1}`;
+    const title =
+      typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : id;
+    const rawMoods = Array.isArray(raw.moods)
+      ? raw.moods
+      : typeof raw.mood === "string"
+        ? [raw.mood]
+        : ["night"];
+    const moods = rawMoods
+      .map((m) => (typeof m === "string" ? m.trim() : ""))
+      .filter(Boolean);
+    const baseVolume =
+      typeof raw.baseVolume === "number" && Number.isFinite(raw.baseVolume)
+        ? clamp(raw.baseVolume, 0.05, 1.0)
+        : 0.46;
+    const loopGapMs =
+      typeof raw.loopGapMs === "number" && Number.isFinite(raw.loopGapMs) && raw.loopGapMs >= 0
+        ? raw.loopGapMs
+        : undefined;
+    return {
+      id,
+      title,
+      src: raw.src.trim(),
+      moods: moods.length ? moods : ["night"],
+      baseVolume,
+      loopGapMs,
+    };
+  }
+
+  function applyTrackCatalog(rawCatalog) {
+    const rawTracks = Array.isArray(rawCatalog)
+      ? rawCatalog
+      : rawCatalog && Array.isArray(rawCatalog.tracks)
+        ? rawCatalog.tracks
+        : [];
+    const normalized = rawTracks.map(normalizeTrackEntry).filter(Boolean);
+    if (!normalized.length) return false;
+
+    if (
+      rawCatalog &&
+      typeof rawCatalog.defaultLoopGapMs === "number" &&
+      Number.isFinite(rawCatalog.defaultLoopGapMs) &&
+      rawCatalog.defaultLoopGapMs >= 0
+    ) {
+      defaultLoopGapMs = rawCatalog.defaultLoopGapMs;
+    }
+    if (
+      rawCatalog &&
+      typeof rawCatalog.prefetchLeadSec === "number" &&
+      Number.isFinite(rawCatalog.prefetchLeadSec) &&
+      rawCatalog.prefetchLeadSec >= 5
+    ) {
+      prefetchLeadSec = clamp(rawCatalog.prefetchLeadSec, 5, 90);
+    }
+
+    const activeTrackKeep = activeDeck && activeDeck.trackId ? trackById.get(activeDeck.trackId) : null;
+    const uniqueTracks = [];
+    const seenIds = new Set();
+    trackById.clear();
+    tracksByMood = { birthdayHe: [], rainyNight: [], night: [], day: [] };
+
+    for (const entry of normalized) {
+      let id = entry.id;
+      let suffix = 2;
+      while (seenIds.has(id)) {
+        id = `${entry.id}-${suffix++}`;
+      }
+      seenIds.add(id);
+      const t = id === entry.id ? entry : { ...entry, id };
+      uniqueTracks.push(t);
+      trackById.set(t.id, t);
+      for (const mood of t.moods) {
+        if (!tracksByMood[mood]) tracksByMood[mood] = [];
+        tracksByMood[mood].push(t);
+      }
+    }
+    trackCatalog = uniqueTracks;
+
+    if (activeTrackKeep && !trackById.has(activeTrackKeep.id)) {
+      trackById.set(activeTrackKeep.id, activeTrackKeep);
+    }
+
+    Object.keys(moodQueues).forEach((m) => {
+      moodQueues[m] = [];
+    });
+
+    const playbackNotStarted = Boolean(!activeDeck.trackId && activeDeck.el.paused);
+    if (playbackNotStarted) {
+      queuedNext = { mood: null, track: null };
+    } else if (queuedNext.track) {
+      const refreshed = trackById.get(queuedNext.track.id);
+      if (refreshed && trackMatchesMood(refreshed, queuedNext.mood)) {
+        queuedNext.track = refreshed;
+      } else {
+        queuedNext = { mood: null, track: null };
+      }
+    }
+    return true;
+  }
+
+  function loadTrackCatalog() {
+    if (typeof fetch !== "function") {
+      catalogLoaded = true;
+      return Promise.resolve(false);
+    }
+    return fetch(TRACK_CATALOG_URL, { credentials: "same-origin" })
+      .then((res) => (res && res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && applyTrackCatalog(data)) {
+          return true;
+        }
+        return false;
+      })
+      .catch(() => false)
+      .finally(() => {
+        catalogLoaded = true;
+        syncMusicSchedule(false);
+      });
+  }
+
+  function selectScheduledMood(snap) {
+    if (!snap) return "night";
     if (snap.month === 12 && snap.day === 26) {
-      return MUSIC_TRACKS.birthdayHe;
+      return "birthdayHe";
     }
     const isNightWindow = snap.hours >= 18 || snap.hours < 5;
     if (isNightWindow && typeof snap.probPct === "number" && snap.probPct > 70) {
-      return MUSIC_TRACKS.rainyNight;
+      return "rainyNight";
     }
     if (isNightWindow) {
-      return MUSIC_TRACKS.night;
+      return "night";
     }
-    return MUSIC_TRACKS.day;
+    return "day";
+  }
+
+  function getTracksForMood(mood) {
+    const list = tracksByMood[mood];
+    if (list && list.length) return list;
+    if (tracksByMood.night && tracksByMood.night.length) return tracksByMood.night;
+    return trackCatalog;
+  }
+
+  function trackMatchesMood(track, mood) {
+    return Boolean(track && Array.isArray(track.moods) && track.moods.includes(mood));
+  }
+
+  function shuffleIds(ids) {
+    const arr = ids.slice();
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+    return arr;
+  }
+
+  function drawNextTrackForMood(mood, excludeId = null) {
+    const list = getTracksForMood(mood);
+    if (!list.length) return null;
+    if (list.length === 1) return list[0];
+
+    if (!moodQueues[mood]) moodQueues[mood] = [];
+    let queue = moodQueues[mood].filter((id) => trackById.has(id));
+
+    if (!queue.length) {
+      queue = shuffleIds(list.map((t) => t.id));
+      if (excludeId && queue.length > 1 && queue[0] === excludeId) {
+        const swapIdx = 1 + Math.floor(Math.random() * (queue.length - 1));
+        const tmp = queue[0];
+        queue[0] = queue[swapIdx];
+        queue[swapIdx] = tmp;
+      }
+    } else if (excludeId && queue.length > 1 && queue[0] === excludeId) {
+      const first = queue.shift();
+      queue.push(first);
+    }
+
+    const nextId = queue.shift();
+    moodQueues[mood] = queue;
+    return trackById.get(nextId) || list[0];
+  }
+
+  function reserveNextTrackForMood(mood, excludeId = null) {
+    const list = getTracksForMood(mood);
+    if (!list.length) return null;
+    if (
+      queuedNext.track &&
+      queuedNext.mood === mood &&
+      trackById.has(queuedNext.track.id) &&
+      (list.length <= 1 || !excludeId || queuedNext.track.id !== excludeId)
+    ) {
+      return queuedNext.track;
+    }
+    const picked = drawNextTrackForMood(mood, excludeId);
+    queuedNext = { mood, track: picked };
+    return picked;
+  }
+
+  function consumeNextTrackForMood(mood, excludeId = null) {
+    const picked = reserveNextTrackForMood(mood, excludeId);
+    queuedNext = { mood: null, track: null };
+    if (picked) lastPlayedTrackId = picked.id;
+    return picked;
   }
 
   function fadeDeckIn(deck, targetVol, durationSec) {
@@ -1391,6 +1618,7 @@
       clearTimeout(loopGapTimer);
       loopGapTimer = null;
     }
+    pendingLoopMood = null;
     pendingLoopTrackId = null;
   }
 
@@ -1403,7 +1631,7 @@
 
   function getTrackById(trackId) {
     if (!trackId) return null;
-    return Object.values(MUSIC_TRACKS).find((track) => track.id === trackId) || null;
+    return trackById.get(trackId) || null;
   }
 
   function updateNowPlayingUI(fallbackTrack = null) {
@@ -1467,19 +1695,50 @@
         deck.trackId = null;
         deck.fadingOutForLoop = false;
         deck.loopStartedNext = false;
+        deck.prefetchedNext = false;
         if (typeof onPaused === "function") onPaused();
       }, Math.round(durationSec * 1000) + 60);
     }
   }
 
+  function abortActivePrefetch() {
+    if (activePrefetchController) {
+      try {
+        activePrefetchController.abort();
+      } catch {
+        // Abaikan bila sudah selesai
+      }
+      activePrefetchController = null;
+      activePrefetchSrc = null;
+    }
+  }
+
   function prefetchTrackCache(track) {
-    if (!track || !track.src || prefetchedTrackSrcs.has(track.src)) return;
-    prefetchedTrackSrcs.add(track.src);
+    if (!track || !track.src || isDataSaverEnabled()) return;
+    if (prefetchedTrackSrcs.has(track.src) || activePrefetchSrc === track.src) return;
     if (typeof fetch !== "function") return;
-    fetch(track.src, { credentials: "same-origin" })
-      .then((res) => (res.ok ? res.arrayBuffer() : null))
+
+    abortActivePrefetch();
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    activePrefetchController = ctrl;
+    activePrefetchSrc = track.src;
+
+    const opts = { credentials: "same-origin" };
+    if (ctrl) opts.signal = ctrl.signal;
+
+    fetch(track.src, opts)
+      .then((res) => (res && res.ok ? res.arrayBuffer() : null))
+      .then((buf) => {
+        if (buf) prefetchedTrackSrcs.add(track.src);
+      })
       .catch(() => {
-        prefetchedTrackSrcs.delete(track.src);
+        // Dibatalkan atau jaringan offline
+      })
+      .finally(() => {
+        if (activePrefetchController === ctrl) {
+          activePrefetchController = null;
+          activePrefetchSrc = null;
+        }
       });
   }
 
@@ -1517,17 +1776,26 @@
   function scheduleLoopAfterGap(finishedDeck) {
     if (!soundEnabled || finishedDeck !== activeDeck) return;
     clearLoopGap();
-    const upcoming = selectScheduledTrack(activeScene || computeActiveSnapshot());
+    const upcomingMood = selectScheduledMood(activeScene || computeActiveSnapshot());
+    const upcoming = reserveNextTrackForMood(upcomingMood, lastPlayedTrackId);
+    if (!upcoming) return;
+
+    pendingLoopMood = upcomingMood;
     pendingLoopTrackId = upcoming.id;
     updateNowPlayingUI(upcoming);
     const standby = activeDeck === deckA ? deckB : deckA;
-    primeTrackBuffer(standby, upcoming);
-    const gapMs = typeof upcoming.loopGapMs === "number" ? upcoming.loopGapMs : MUSIC_LOOP_GAP_MS;
+    if (!isDataSaverEnabled()) {
+      primeTrackBuffer(standby, upcoming);
+    }
+    const gapMs = typeof upcoming.loopGapMs === "number" ? upcoming.loopGapMs : defaultLoopGapMs;
     loopGapTimer = setTimeout(() => {
       loopGapTimer = null;
+      pendingLoopMood = null;
       pendingLoopTrackId = null;
       if (!soundEnabled) return;
-      const nextTrack = selectScheduledTrack(activeScene || computeActiveSnapshot());
+      const finalMood = selectScheduledMood(activeScene || computeActiveSnapshot());
+      const nextTrack = consumeNextTrackForMood(finalMood, lastPlayedTrackId);
+      if (!nextTrack) return;
       activeDeck = activeDeck === deckA ? deckB : deckA;
       startDeckWithTrack(activeDeck, nextTrack, 2.6);
     }, gapMs);
@@ -1541,9 +1809,11 @@
     }
     deck.fadingOutForLoop = false;
     deck.loopStartedNext = false;
+    deck.prefetchedNext = false;
     deck.playConfirmed = false;
     deck.fadeInStarted = false;
     deck.trackId = track.id;
+    lastPlayedTrackId = track.id;
 
     if (audioCtx && deck.gainNode) {
       const now = audioCtx.currentTime;
@@ -1586,15 +1856,18 @@
 
   function startDeckWithTrack(deck, track, fadeInSec) {
     clearLoopGap();
+    abortActivePrefetch();
     if (deck.pauseTimer) {
       clearTimeout(deck.pauseTimer);
       deck.pauseTimer = null;
     }
     deck.fadingOutForLoop = false;
     deck.loopStartedNext = false;
+    deck.prefetchedNext = false;
     deck.playConfirmed = false;
     deck.fadeInStarted = false;
     deck.trackId = track.id;
+    lastPlayedTrackId = track.id;
 
     deck.el.preload = "auto";
     const resolvedSrc = new URL(track.src, window.location.href).href;
@@ -1652,6 +1925,23 @@
     const remaining = dur - cur;
     const fadeLead = Math.min(3.4, Math.max(1.0, dur * 0.2));
 
+    // Just-in-time prefetch: hanya muat 1 lagu berikutnya ~25 detik sebelum lagu aktif habis
+    if (remaining <= prefetchLeadSec && !activeDeck.prefetchedNext && !activeDeck.fadingOutForLoop) {
+      if (isDataSaverEnabled()) {
+        activeDeck.prefetchedNext = true;
+      } else {
+        const standby = activeDeck === deckA ? deckB : deckA;
+        if (standby.el.paused && !standby.pauseTimer) {
+          activeDeck.prefetchedNext = true;
+          const upcomingMood = selectScheduledMood(activeScene || computeActiveSnapshot());
+          const upcoming = reserveNextTrackForMood(upcomingMood, activeDeck.trackId);
+          if (upcoming) {
+            primeTrackBuffer(standby, upcoming);
+          }
+        }
+      }
+    }
+
     if (remaining <= fadeLead && !activeDeck.fadingOutForLoop) {
       const finishingDeck = activeDeck;
       finishingDeck.fadingOutForLoop = true;
@@ -1683,6 +1973,7 @@
       if (deck === activeDeck && !deck.loopStartedNext) {
         deck.loopStartedNext = true;
         deck.fadingOutForLoop = false;
+        deck.prefetchedNext = false;
         deck.trackId = null;
         scheduleLoopAfterGap(deck);
       }
@@ -1693,31 +1984,44 @@
     const fromUnmute = Boolean(options && options.fromUnmute);
     const waitUntilFinish = !isSimulationMode();
     const s = activeScene || computeActiveSnapshot();
-    const nextTrack = selectScheduledTrack(s);
-    currentScheduledTrack = nextTrack;
+    const scheduledMood = selectScheduledMood(s);
 
+    const activeTrack = getTrackById(activeDeck.trackId);
     const resumableTrack = getResumableTrack(activeDeck);
     const shouldResumeTrack = Boolean(
-      fromUnmute && resumableTrack && (waitUntilFinish || resumableTrack.id === nextTrack.id)
+      fromUnmute && resumableTrack && (waitUntilFinish || trackMatchesMood(resumableTrack, scheduledMood))
     );
-    updateNowPlayingUI(shouldResumeTrack ? resumableTrack : nextTrack);
 
-    if (!soundEnabled) return;
+    const isPlayingMatchingMood = Boolean(
+      !activeDeck.el.paused && activeTrack && trackMatchesMood(activeTrack, scheduledMood)
+    );
+    const previewTrack = isPlayingMatchingMood
+      ? activeTrack
+      : reserveNextTrackForMood(scheduledMood, activeDeck.trackId || lastPlayedTrackId);
+    currentScheduledTrack = previewTrack;
+
+    updateNowPlayingUI(shouldResumeTrack ? resumableTrack : currentScheduledTrack);
+
+    if (!soundEnabled || !previewTrack) return;
     if (forceStart) ensureAudio();
     if (!audioCtx) {
-      // Hangatkan cache HTTP tanpa mengubah deck.el.src sebelum createMediaElementSource terpasang
-      prefetchTrackCache(nextTrack);
+      // Hangatkan cache HTTP hanya untuk 1 lagu pembuka setelah katalog tracks.json siap
+      if (catalogLoaded) {
+        prefetchTrackCache(previewTrack);
+      }
       return;
     }
 
     const standby = activeDeck === deckA ? deckB : deckA;
 
     if (loopGapTimer !== null) {
-      if (!forceStart && (waitUntilFinish || pendingLoopTrackId === nextTrack.id)) {
-        if (pendingLoopTrackId !== nextTrack.id) {
-          pendingLoopTrackId = nextTrack.id;
-          if (standby.el.paused && !standby.pauseTimer) {
-            primeTrackBuffer(standby, nextTrack);
+      if (!forceStart && (waitUntilFinish || pendingLoopMood === scheduledMood)) {
+        if (pendingLoopMood !== scheduledMood) {
+          pendingLoopMood = scheduledMood;
+          const updatedNext = reserveNextTrackForMood(scheduledMood, lastPlayedTrackId);
+          pendingLoopTrackId = updatedNext ? updatedNext.id : null;
+          if (updatedNext && !isDataSaverEnabled() && standby.el.paused && !standby.pauseTimer) {
+            primeTrackBuffer(standby, updatedNext);
           }
         }
         return;
@@ -1728,33 +2032,47 @@
     if (
       !fromUnmute &&
       activeDeck.fadingOutForLoop &&
-      activeDeck.trackId &&
-      (waitUntilFinish || (!forceStart && activeDeck.trackId === nextTrack.id))
+      activeTrack &&
+      (waitUntilFinish || (!forceStart && trackMatchesMood(activeTrack, scheduledMood)))
     ) {
-      if (activeDeck.trackId !== nextTrack.id && standby.el.paused && !standby.pauseTimer) {
-        primeTrackBuffer(standby, nextTrack);
+      if (
+        !trackMatchesMood(activeTrack, scheduledMood) &&
+        !isDataSaverEnabled() &&
+        standby.el.paused &&
+        !standby.pauseTimer
+      ) {
+        const upcoming = reserveNextTrackForMood(scheduledMood, activeTrack.id);
+        if (upcoming) primeTrackBuffer(standby, upcoming);
       }
       return;
     }
 
     if (shouldResumeTrack) {
       resumeDeck(activeDeck, resumableTrack);
-      if (resumableTrack.id !== nextTrack.id && standby.el.paused && !standby.pauseTimer) {
-        primeTrackBuffer(standby, nextTrack);
-      }
       return;
     }
 
-    if (!activeDeck.el.paused && activeDeck.trackId) {
-      if (activeDeck.trackId === nextTrack.id && !activeDeck.fadingOutForLoop) {
+    if (!activeDeck.el.paused && activeTrack) {
+      if (trackMatchesMood(activeTrack, scheduledMood) && !activeDeck.fadingOutForLoop) {
         return;
       }
       if (waitUntilFinish) {
-        if (activeDeck.trackId !== nextTrack.id && standby.el.paused && !standby.pauseTimer) {
-          primeTrackBuffer(standby, nextTrack);
+        // Mode LIVE: tunggu lagu aktif selesai; hanya pre-buffer jika sudah masuk jendela prefetch <= 25 detik
+        const dur = activeDeck.el.duration;
+        const remaining = Number.isFinite(dur) ? dur - activeDeck.el.currentTime : Infinity;
+        if (
+          remaining <= prefetchLeadSec &&
+          !isDataSaverEnabled() &&
+          standby.el.paused &&
+          !standby.pauseTimer
+        ) {
+          const upcoming = reserveNextTrackForMood(scheduledMood, activeTrack.id);
+          if (upcoming) primeTrackBuffer(standby, upcoming);
         }
         return;
       }
+      const nextTrack = consumeNextTrackForMood(scheduledMood, activeTrack.id);
+      if (!nextTrack) return;
       const outgoing = activeDeck;
       fadeDeckOut(outgoing, 1.8, true);
       activeDeck = standby;
@@ -1762,6 +2080,8 @@
       return;
     }
 
+    const nextTrack = consumeNextTrackForMood(scheduledMood, lastPlayedTrackId);
+    if (!nextTrack) return;
     const fadeSec = fromUnmute ? 0.35 : 2.6;
     startDeckWithTrack(activeDeck, nextTrack, fadeSec);
   }
@@ -3452,6 +3772,7 @@
   });
 
   // Inisialisasi awal
+  applyTrackCatalog(FALLBACK_TRACK_CATALOG);
   updateLayoutGeometry();
   const initialClk = getLocationClock();
   env.simQuarter = initialClk.hours * 4 + Math.floor(initialClk.minutes / 15);
@@ -3460,6 +3781,7 @@
   renderPomodoroUI();
   syncEnvironmentUI();
   preloadCatBytes();
+  loadTrackCatalog();
   syncAnimationLoop();
 
   setTimeout(() => {

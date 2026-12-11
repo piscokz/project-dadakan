@@ -2,7 +2,7 @@
    Service Worker — Precache aset inti agar interaksi bebas jeda
    ============================================================ */
 
-const CORE_VERSION = "v13";
+const CORE_VERSION = "v14";
 const CORE_CACHE = `dadakan-core-${CORE_VERSION}`;
 const FONT_CACHE = "dadakan-fonts-v1";
 const KEEP_CACHES = new Set([CORE_CACHE, FONT_CACHE]);
@@ -13,8 +13,9 @@ const CORE_ASSETS = [
   "./index.html",
   "./dashboard.html",
   "./nocturne-keys.html",
+  "./tracks.json",
   "./live.css?v=5",
-  "./live.js?v=9",
+  "./live.js?v=10",
   "./dashboard.css?v=3",
   "./rhythm.js?v=4",
   "./cat-1.mp3",
@@ -133,7 +134,8 @@ self.addEventListener("fetch", (event) => {
 
   if (url.origin !== self.location.origin) return;
   const isCatSfx = /\/cat-\d+\.mp3$/i.test(url.pathname);
-  if ((url.pathname.endsWith(".mp3") || url.pathname.endsWith(".flac")) && !isCatSfx) return;
+  const isAudioAsset = /\.(mp3|flac|m4a|aac|ogg|opus|wav|webm)$/i.test(url.pathname);
+  if (isAudioAsset && !isCatSfx) return;
 
   if (
     request.mode === "navigate" ||
