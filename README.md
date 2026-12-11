@@ -14,8 +14,9 @@ Halaman interaksi langsung satu layar bertema langit, permukaan air, cuaca, dan 
 | `nocturne-keys.html` | Halaman permainan ritme 4-jalur **Nocturne Keys**. |
 | `dashboard.css` | Tema katalog & kabinet game. |
 | `rhythm.js` | Mesin permainan ritme, melodi kustom Web Audio API, efek suara kucing saat salah tekan, dan penilaian akurasi. |
-| `sheets-logger.js` | Modul pencatat kunjungan otomatis non-blocking (`visit`, `pin_unlocked`, `pomo_done`, `game_finished`, `session_summary`) ke Google Sheets di seluruh halaman (`index.html`, `dashboard.html`, `nocturne-keys.html`). |
-| `google-apps-script.gs` | Template Google Apps Script Web App siap tempel untuk menulis log otomatis ke tab `Access_Log` di Google Sheets. |
+| `sheets-logger.js` | Modul pencatat kunjungan otomatis non-blocking (`visit`, `pin_unlocked`, `pomo_done`, `game_finished`, `session_summary`) di seluruh halaman (`index.html`, `dashboard.html`, `nocturne-keys.html`). |
+| `google-apps-script.gs` | Template Google Apps Script Web App siap tempel untuk menulis log otomatis ke tab `Access_Log` di Google Sheets (Opsi B). |
+| `cloudflare-worker/` | Proxy **Cloudflare Worker** (`worker.js`, `wrangler.toml`, panduan) untuk notifikasi instan ke **Telegram / Discord** sekaligus meneruskan log ke **Google Sheets** secara aman (Opsi A). |
 | `sw.js` & `sw-register.js` | Service Worker untuk precache aset inti (`tracks.json`, `sheets-logger.js`, `cat-1..3.mp3`, `live.css`, `live.js`, dll.) dan strategi Network-First pada HTML, sambil membiarkan file musik besar streaming langsung sesuai permintaan. |
 
 ## Menjalankan
@@ -52,12 +53,11 @@ Buka `http://localhost:8000/`. Jangan buka lewat `file://` karena audio, Service
   - `M`: nyalakan / matikan suara.
   - `H` / `Esc`: masuk atau keluar dari mode Zen.
 
-## Log Akses Otomatis ke Google Sheets
+## Log Akses & Notifikasi Otomatis (Google Sheets / Cloudflare Workers)
 
-1. Buat Google Sheets baru, lalu buka **Extensions &rarr; Apps Script** dan tempel isi [`google-apps-script.gs`](google-apps-script.gs).
-2. Klik **Deploy &rarr; New deployment &rarr; Web app** (*Execute as*: **Me**, *Who has access*: **Anyone**), lalu salin Web App URL (`https://script.google.com/macros/s/.../exec`).
-3. Tempel URL tersebut ke `DEFAULT_CONFIG.endpointUrl` di [`sheets-logger.js`](sheets-logger.js).
-4. Semua halaman (`index.html`, `dashboard.html`, `nocturne-keys.html`) akan otomatis mencatat `visit`, `pin_unlocked`, `pomo_done`, `game_finished`, dan `session_summary` ke tab `Access_Log` tanpa memperlambat situs. Jika `endpointUrl` kosong, pencatat otomatis nonaktif dengan aman.
+- **Opsi A (Cloudflare Workers &rarr; Telegram / Discord + Google Sheets)**: deploy [`cloudflare-worker/worker.js`](cloudflare-worker/worker.js) mengikuti panduan [`cloudflare-worker/README.md`](cloudflare-worker/README.md), atur Secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `DISCORD_WEBHOOK_URL`, dan opsional `GOOGLE_SHEETS_URL`), lalu tempel URL Worker ke `DEFAULT_CONFIG.endpointUrl` di [`sheets-logger.js`](sheets-logger.js).
+- **Opsi B (Langsung ke Google Sheets)**: tempel [`google-apps-script.gs`](google-apps-script.gs) di Google Sheets (**Extensions &rarr; Apps Script**), deploy sebagai Web App (*Execute as*: **Me**, *Who has access*: **Anyone**), lalu tempel URL-nya ke `DEFAULT_CONFIG.endpointUrl` di [`sheets-logger.js`](sheets-logger.js).
+- Semua halaman (`index.html`, `dashboard.html`, `nocturne-keys.html`) otomatis mencatat `visit`, `pin_unlocked`, `pomo_done`, `game_finished`, dan `session_summary` secara non-blocking.
 
 ## Catatan
 

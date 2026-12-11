@@ -7,13 +7,12 @@
   "use strict";
 
   // ------------------------------------------------------------
-  // KONFIGURASI — Tempel URL Web App Google Apps Script di sini:
-  // Contoh: "https://script.google.com/macros/s/AKfycb.../exec"
+  // KONFIGURASI — URL Cloudflare Worker Proxy (Opsi A) atau Web App Apps Script:
+  // Worker akan meneruskan log secara paralel ke Telegram/Discord + Google Sheets.
   // Biarkan kosong ("") jika belum diaktifkan (aman, 0 error).
   // ------------------------------------------------------------
   const DEFAULT_CONFIG = {
-    endpointUrl:
-      "https://script.google.com/macros/s/AKfycbxPct08xqV_rRQ42vtm4cK9o9eAsZgHMhmR2OAUvG02iNKweSFy1nDcIXOtfsCr92drTQ/exec",
+    endpointUrl: "https://piscok-notify.fariyd001.workers.dev",
     siteKey: "piscok-v1",
     ignoreWebdriver: true,
   };
