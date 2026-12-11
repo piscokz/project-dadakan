@@ -32,25 +32,25 @@
       id: "birthdayHe",
       src: "moon_halo.flac",
       title: "Moon Halo",
-      baseVolume: 0.42,
+      baseVolume: 0.48,
     },
     rainyNight: {
       id: "rainyNight",
       src: "cry-cigarettes-after-sex-128-ytshorts.savetube.me.mp3",
       title: "Cry — Cigarettes After Sex",
-      baseVolume: 0.4,
+      baseVolume: 0.46,
     },
     night: {
       id: "night",
       src: "reality-club-anything-you-want-official-lyric-video-128-ytshorts.savetube.me.mp3",
       title: "Anything You Want — Reality Club",
-      baseVolume: 0.4,
+      baseVolume: 0.48,
     },
     day: {
       id: "day",
       src: "hbd.mp3",
       title: "Morning Melody",
-      baseVolume: 0.36,
+      baseVolume: 0.44,
       loopGapMs: 9000,
     },
   };
@@ -293,6 +293,7 @@
   let programGain = null;
   let volumeGain = null;
   let dryGateGain = null;
+  let dryGateOpen = false;
   let reverbSendGain = null;
   let reverbConvolver = null;
   let reverbWetGain = null;
@@ -313,6 +314,8 @@
 
   function createMusicDeck(name) {
     const el = new Audio();
+    el.crossOrigin = "anonymous";
+    el.playsInline = true;
     el.preload = "metadata";
     el.loop = false;
     return {
@@ -323,6 +326,8 @@
       trackId: null,
       fadingOutForLoop: false,
       loopStartedNext: false,
+      playConfirmed: false,
+      fadeInStarted: false,
       pauseTimer: null,
     };
   }
@@ -335,6 +340,7 @@
   let loopGapTimer = null;
   let pendingLoopTrackId = null;
   let currentScheduledTrack = null;
+  const prefetchedTrackSrcs = new Set();
 
   // State Pomodoro Focus Timer
   const pomo = {
@@ -1304,13 +1310,34 @@
       noiseSource.connect(windFilter).connect(windGain).connect(programGain);
       noiseSource.start();
 
-      if (soundEnabled) {
+      if (soundEnabled && audioCtx.state === "running") {
         fadeParamDownToUp(dryGateGain.gain, 1.0, 1.4);
+        dryGateOpen = true;
+      }
+
+      if (typeof audioCtx.addEventListener === "function") {
+        audioCtx.addEventListener("statechange", () => {
+          if (audioCtx && audioCtx.state === "running" && soundEnabled) {
+            syncAudioAmbience();
+            syncMusicSchedule(false);
+            ensureAudibleActiveDeck();
+            maybeFinishAudioUnlock();
+          }
+        });
       }
     }
 
     if (audioCtx.state === "suspended" && soundEnabled) {
-      audioCtx.resume().catch(() => {});
+      audioCtx
+        .resume()
+        .then(() => {
+          if (!soundEnabled) return;
+          syncAudioAmbience();
+          syncMusicSchedule(false);
+          ensureAudibleActiveDeck();
+          maybeFinishAudioUnlock();
+        })
+        .catch(() => {});
     }
     if (musicMonitorId === null) {
       musicMonitorId = setInterval(monitorMusicCrossfade, 250);
@@ -1354,6 +1381,9 @@
   function fadeDeckIn(deck, targetVol, durationSec) {
     if (!audioCtx || !deck.gainNode) return;
     fadeParamDownToUp(deck.gainNode.gain, targetVol, durationSec);
+    if (audioCtx.state === "running") {
+      deck.fadeInStarted = true;
+    }
   }
 
   function clearLoopGap() {
@@ -1442,13 +1472,45 @@
     }
   }
 
+  function prefetchTrackCache(track) {
+    if (!track || !track.src || prefetchedTrackSrcs.has(track.src)) return;
+    prefetchedTrackSrcs.add(track.src);
+    if (typeof fetch !== "function") return;
+    fetch(track.src, { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => {
+        prefetchedTrackSrcs.delete(track.src);
+      });
+  }
+
   function primeTrackBuffer(deck, track) {
-    if (!deck || !track) return;
+    if (!deck || !track || !deck.mediaSource) return;
     const resolvedSrc = new URL(track.src, window.location.href).href;
     deck.el.preload = "auto";
     if (deck.el.src !== resolvedSrc) {
       deck.el.src = track.src;
       deck.el.load();
+    }
+  }
+
+  function ensureAudibleActiveDeck() {
+    if (!soundEnabled || !audioCtx || audioCtx.state !== "running") return;
+    if (dryGateGain && !dryGateOpen) {
+      fadeParamDownToUp(dryGateGain.gain, 1.0, 1.4);
+      dryGateOpen = true;
+    }
+    if (
+      activeDeck &&
+      !activeDeck.el.paused &&
+      !activeDeck.fadingOutForLoop &&
+      activeDeck.trackId &&
+      activeDeck.gainNode &&
+      !activeDeck.fadeInStarted
+    ) {
+      const track = getTrackById(activeDeck.trackId);
+      if (track) {
+        fadeDeckIn(activeDeck, track.baseVolume, 1.8);
+      }
     }
   }
 
@@ -1479,6 +1541,8 @@
     }
     deck.fadingOutForLoop = false;
     deck.loopStartedNext = false;
+    deck.playConfirmed = false;
+    deck.fadeInStarted = false;
     deck.trackId = track.id;
 
     if (audioCtx && deck.gainNode) {
@@ -1487,6 +1551,7 @@
       deck.gainNode.gain.cancelScheduledValues(now);
       deck.gainNode.gain.setValueAtTime(curVal, now);
       deck.gainNode.gain.linearRampToValueAtTime(track.baseVolume, now + 0.08);
+      if (audioCtx.state === "running") deck.fadeInStarted = true;
     }
 
     const playPromise = deck.el.play();
@@ -1497,16 +1562,25 @@
           if (!soundEnabled || deck.trackId !== track.id || deck.fadingOutForLoop || deck.el.paused) {
             return;
           }
+          deck.playConfirmed = true;
           if (audioCtx && deck.gainNode && deck.gainNode.gain.value < track.baseVolume * 0.95) {
             const now = audioCtx.currentTime;
             deck.gainNode.gain.cancelScheduledValues(now);
             deck.gainNode.gain.setValueAtTime(Math.max(0.0001, deck.gainNode.gain.value), now);
             deck.gainNode.gain.linearRampToValueAtTime(track.baseVolume, now + 0.08);
+            if (audioCtx.state === "running") deck.fadeInStarted = true;
           }
+          ensureAudibleActiveDeck();
+          maybeFinishAudioUnlock();
         })
         .catch(() => {
-          // Biarkan trackId & posisi agar bisa dicoba ulang pada interaksi berikutnya
+          deck.playConfirmed = false;
+          attachAudioUnlockListeners();
         });
+    } else if (soundEnabled && !deck.el.paused) {
+      deck.playConfirmed = true;
+      ensureAudibleActiveDeck();
+      maybeFinishAudioUnlock();
     }
   }
 
@@ -1518,6 +1592,8 @@
     }
     deck.fadingOutForLoop = false;
     deck.loopStartedNext = false;
+    deck.playConfirmed = false;
+    deck.fadeInStarted = false;
     deck.trackId = track.id;
 
     deck.el.preload = "auto";
@@ -1547,15 +1623,23 @@
           if (!soundEnabled || deck.trackId !== track.id || deck.fadingOutForLoop || deck.el.paused) {
             return;
           }
+          deck.playConfirmed = true;
           fadeDeckIn(deck, track.baseVolume, fadeInSec);
+          ensureAudibleActiveDeck();
+          maybeFinishAudioUnlock();
         })
         .catch(() => {
+          deck.playConfirmed = false;
           if (deck.trackId === track.id && deck.el.paused) {
             deck.trackId = null;
           }
+          attachAudioUnlockListeners();
         });
     } else if (soundEnabled && !deck.el.paused) {
+      deck.playConfirmed = true;
       fadeDeckIn(deck, track.baseVolume, fadeInSec);
+      ensureAudibleActiveDeck();
+      maybeFinishAudioUnlock();
     }
   }
 
@@ -1579,7 +1663,22 @@
   }
 
   [deckA, deckB].forEach((deck) => {
+    deck.el.addEventListener("playing", () => {
+      if (!soundEnabled || deck !== activeDeck) return;
+      deck.playConfirmed = true;
+      ensureAudibleActiveDeck();
+      maybeFinishAudioUnlock();
+    });
+
+    deck.el.addEventListener("error", () => {
+      deck.playConfirmed = false;
+      if (deck.el.paused) {
+        deck.trackId = null;
+      }
+    });
+
     deck.el.addEventListener("ended", () => {
+      deck.playConfirmed = false;
       if (!soundEnabled) return;
       if (deck === activeDeck && !deck.loopStartedNext) {
         deck.loopStartedNext = true;
@@ -1606,9 +1705,8 @@
     if (!soundEnabled) return;
     if (forceStart) ensureAudio();
     if (!audioCtx) {
-      if (activeDeck.el.paused && !resumableTrack) {
-        primeTrackBuffer(activeDeck, nextTrack);
-      }
+      // Hangatkan cache HTTP tanpa mengubah deck.el.src sebelum createMediaElementSource terpasang
+      prefetchTrackCache(nextTrack);
       return;
     }
 
@@ -1893,11 +1991,13 @@
 
       if (audioCtx && dryGateGain) {
         fadeParamDownToUp(dryGateGain.gain, 1.0, 2.2);
+        dryGateOpen = audioCtx.state === "running";
       }
 
       syncMusicSchedule(true, { fromUnmute: true });
     } else {
       soundEnabled = false;
+      dryGateOpen = false;
       clearLoopGap();
 
       if (audioCtx && dryGateGain && reverbSendGain) {
@@ -3284,21 +3384,47 @@
 
   /* ---------------- Siklus Hidup Halaman & Autoplay Gesture Unlock ---------------- */
 
+  const AUDIO_UNLOCK_EVENTS = ["pointerdown", "pointerup", "touchend", "click", "keydown", "input"];
+  let audioUnlockAttached = false;
+
+  function attachAudioUnlockListeners() {
+    if (audioUnlockAttached) return;
+    audioUnlockAttached = true;
+    AUDIO_UNLOCK_EVENTS.forEach((evt) => {
+      window.addEventListener(evt, unlockAudioFromGesture, { capture: true, passive: true });
+    });
+  }
+
+  function detachAudioUnlockListeners() {
+    if (!audioUnlockAttached) return;
+    audioUnlockAttached = false;
+    AUDIO_UNLOCK_EVENTS.forEach((evt) => {
+      window.removeEventListener(evt, unlockAudioFromGesture, true);
+    });
+  }
+
+  function maybeFinishAudioUnlock() {
+    if (
+      audioCtx &&
+      audioCtx.state === "running" &&
+      activeDeck &&
+      activeDeck.playConfirmed &&
+      !activeDeck.el.paused
+    ) {
+      detachAudioUnlockListeners();
+    }
+  }
+
   function unlockAudioFromGesture() {
     if (!soundEnabled) return;
     ensureAudio();
     syncAudioAmbience();
     syncMusicSchedule(false);
-    if (audioCtx && audioCtx.state === "running" && activeDeck && !activeDeck.el.paused) {
-      window.removeEventListener("pointerdown", unlockAudioFromGesture, true);
-      window.removeEventListener("keydown", unlockAudioFromGesture, true);
-      window.removeEventListener("input", unlockAudioFromGesture, true);
-    }
+    ensureAudibleActiveDeck();
+    maybeFinishAudioUnlock();
   }
 
-  window.addEventListener("pointerdown", unlockAudioFromGesture, { capture: true, passive: true });
-  window.addEventListener("keydown", unlockAudioFromGesture, { capture: true, passive: true });
-  window.addEventListener("input", unlockAudioFromGesture, { capture: true, passive: true });
+  attachAudioUnlockListeners();
 
   window.addEventListener("hashchange", () => {
     if (!locked && window.location.hash === "#pomodoro") {
