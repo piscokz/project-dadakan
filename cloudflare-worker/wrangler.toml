@@ -14,3 +14,4 @@ NOTIFY_EVENTS = "visit,pin_unlocked,pomo_done,game_finished"
 # - TELEGRAM_BOT_TOKEN   (untuk notif Telegram)
 # - TELEGRAM_CHAT_ID     (ID chat Telegram tujuan)
 # - DISCORD_WEBHOOK_URL  (opsional, URL webhook channel Discord)
+# - YOUTUBE_API_KEY      (YouTube Data API v3 key untuk fitur Cari Lagu GET /search)

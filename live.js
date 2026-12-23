@@ -28,6 +28,10 @@
   const CAT_SFX_PATHS = ["cat-1.mp3", "cat-2.mp3", "cat-3.mp3"];
 
   const TRACK_CATALOG_URL = "tracks.json";
+  const YT_SEARCH_ENDPOINT =
+    (typeof window.PISCOK_SEARCH_ENDPOINT === "string" && window.PISCOK_SEARCH_ENDPOINT.trim()) ||
+    "https://piscok-notify.fariyd001.workers.dev/search";
+  const YT_CACHE_PREFIX = "piscok_yt_search_v1:";
   const FALLBACK_TRACK_CATALOG = {
     version: 1,
     defaultLoopGapMs: 4000,
@@ -159,6 +163,15 @@
   const volumeSlider = document.getElementById("volumeSlider");
   const volumeValue = document.getElementById("volumeValue");
   const soundDuckNote = document.getElementById("soundDuckNote");
+  const mixRainSlider = document.getElementById("mixRainSlider");
+  const mixRainValue = document.getElementById("mixRainValue");
+  const mixWindSlider = document.getElementById("mixWindSlider");
+  const mixWindValue = document.getElementById("mixWindValue");
+  const mixCricketsSlider = document.getElementById("mixCricketsSlider");
+  const mixCricketsValue = document.getElementById("mixCricketsValue");
+  const mixFireSlider = document.getElementById("mixFireSlider");
+  const mixFireValue = document.getElementById("mixFireValue");
+  const ambientPresetBtns = Array.from(document.querySelectorAll(".ambient-preset-btn"));
   const zenToggleBtn = document.getElementById("zenToggleBtn");
   const lanternBtn = document.getElementById("lanternBtn");
   const starBtn = document.getElementById("starBtn");
@@ -182,6 +195,26 @@
   const pomoDoneNext = document.getElementById("pomoDoneNext");
   const pomoConfirmBtn = document.getElementById("pomoConfirmBtn");
   const pomoConfirmStartBtn = document.getElementById("pomoConfirmStartBtn");
+
+  const musicSearchToggleBtn = document.getElementById("musicSearchToggleBtn");
+  const musicSearchPanel = document.getElementById("musicSearchPanel");
+  const musicSearchCloseBtn = document.getElementById("musicSearchCloseBtn");
+  const musicAutoBtn = document.getElementById("musicAutoBtn");
+  const ytSearchForm = document.getElementById("ytSearchForm");
+  const ytSearchInput = document.getElementById("ytSearchInput");
+  const ytSearchSubmitBtn = document.getElementById("ytSearchSubmitBtn");
+  const ytSearchStatus = document.getElementById("ytSearchStatus");
+  const localSearchSection = document.getElementById("localSearchSection");
+  const localSearchResults = document.getElementById("localSearchResults");
+  const ytSearchSection = document.getElementById("ytSearchSection");
+  const ytSearchResults = document.getElementById("ytSearchResults");
+  const ytMiniCard = document.getElementById("ytMiniCard");
+  const ytPlayerMount = document.getElementById("ytPlayerMount");
+  const ytMiniBadge = document.getElementById("ytMiniBadge");
+  const ytMiniTitle = document.getElementById("ytMiniTitle");
+  const ytMiniChannel = document.getElementById("ytMiniChannel");
+  const ytPlayPauseBtn = document.getElementById("ytPlayPauseBtn");
+  const ytReturnAutoBtn = document.getElementById("ytReturnAutoBtn");
 
   const drawerToggleBtn = document.getElementById("drawerToggleBtn");
   const envDrawer = document.getElementById("envDrawer");
@@ -262,7 +295,19 @@
   // Geometri elemen interaktif di kanvas
   let sunGeom = { visible: false, x: 0, y: 0, r: 22 };
   let moonGeom = { visible: false, x: 0, y: 0, r: 20 };
-  let catGeom = { x: 0, y: 0, pierX: 0, pierY: 0, scale: 1 };
+  let catGeom = {
+    x: 0,
+    y: 0,
+    pierLeft: 0,
+    pierRight: 0,
+    pierX: 0,
+    pierY: 0,
+    catMinX: 0,
+    catMaxX: 0,
+    shelterX: 0,
+    fireX: 0,
+    scale: 1,
+  };
 
   // Entitas visual
   let stars = [];
@@ -271,6 +316,7 @@
   let raindrops = [];
   let ripples = [];
   let sparks = [];
+  let catParticles = [];
   let lanterns = [];
   let shootingStars = [];
   let shorelineLights = [];
@@ -280,13 +326,30 @@
   let nextLightningAt = 0;
 
   const catState = {
+    mode: "sit",
+    x: 0,
+    targetX: 0,
+    facing: -1,
+    walkPhase: 0,
+    sleepPhase: 0,
     happyUntil: 0,
+    stretchUntil: 0,
+    nextDecisionAt: 6.5,
+    nextZzzAt: 0,
+    nextEmberAt: 0,
+    earTwitchUntil: 0,
+    nextEarTwitchAt: 4.5,
     tailPhase: 0,
     nextBlinkAt: 2.5,
     blinkUntil: 0,
     bubbleText: "",
     bubbleUntil: 0,
     petCount: 0,
+    lastInteractAt: 0,
+    lastPurrAt: -10,
+    strokeAccum: 0,
+    userCalledTarget: false,
+    initialized: false,
   };
 
   // Loop animasi
@@ -299,6 +362,18 @@
   let userVolume = 0.8;
   let lastNonZeroVolume = 0.8;
   const POMO_DUCK_FACTOR = 0.25;
+  const AMBIENT_STORAGE_KEY = "piscok_ambient_mixer_v1";
+  const AMBIENT_PRESETS = {
+    auto: { rain: null, wind: null, crickets: 0, fire: 0 },
+    cozyRain: { rain: 0.58, wind: 0.22, crickets: 0, fire: 0.48 },
+    calmNight: { rain: 0, wind: 0.24, crickets: 0.58, fire: 0.26 },
+  };
+  const ambientMixer = {
+    rain: null,
+    wind: null,
+    crickets: 0,
+    fire: 0,
+  };
   let audioCtx = null;
   let programGain = null;
   let volumeGain = null;
@@ -315,6 +390,14 @@
   let rainGain = null;
   let windFilter = null;
   let windGain = null;
+  let rainDetailFilter = null;
+  let rainDetailGain = null;
+  let cricketsSource = null;
+  let cricketsFilter = null;
+  let cricketsGain = null;
+  let fireSource = null;
+  let fireFilter = null;
+  let fireGain = null;
   let catArrayBuffers = [];
   let catAudioBuffers = [];
   let catBytesPromise = null;
@@ -364,6 +447,19 @@
   const prefetchedTrackSrcs = new Set();
   let activePrefetchController = null;
   let activePrefetchSrc = null;
+  let manualCatalogTrackId = null;
+
+  const ytState = {
+    active: false,
+    playing: false,
+    ready: false,
+    track: null,
+    player: null,
+    apiPromise: null,
+    lastResults: [],
+    searchAbort: null,
+    memCache: new Map(),
+  };
 
   // State Pomodoro Focus Timer
   const pomo = {
@@ -724,6 +820,7 @@
       metaThemeColor.setAttribute("content", s.top);
       document.body.classList.toggle("is-night", s.isNight);
       document.body.classList.toggle("is-day", !s.isNight);
+      updateAmbientMixerUI();
     }
 
     syncRainCount();
@@ -943,14 +1040,36 @@
     canvas.height = Math.round(viewH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const pierOffsetRight = clamp(viewW * 0.13, 86, 156);
-    const pierX = Math.round(viewW - pierOffsetRight);
+    const catScale = viewW < 480 ? 0.86 : 1;
+    const pierWidth = clamp(viewW * (viewW < 640 ? 0.44 : 0.32), 156, 332);
+    const pierLeft = Math.round(viewW - pierWidth);
+    const pierRight = viewW + 12;
+    const pierX = Math.round(pierLeft + 56 * catScale);
     const pierY = waterY + 8;
-    const catScale = viewW < 480 ? 0.88 : 1;
+    const shelterX = Math.round(viewW - clamp(48 * catScale, 34, 52));
+    const fireX = Math.round(clamp(pierLeft + 34 * catScale, pierLeft + 24, shelterX - 78 * catScale));
+    const catMinX = Math.round(pierLeft + 26 * catScale);
+    const catMaxX = Math.round(Math.max(catMinX + 24, shelterX - 2 * catScale));
+
+    if (!catState.initialized) {
+      catState.x = Math.round(clamp(pierLeft + pierWidth * 0.48, catMinX, catMaxX));
+      catState.targetX = catState.x;
+      catState.initialized = true;
+    } else {
+      catState.x = clamp(catState.x, catMinX, catMaxX);
+      catState.targetX = clamp(catState.targetX, catMinX, catMaxX);
+    }
+
     catGeom = {
+      pierLeft,
+      pierRight,
       pierX,
       pierY,
-      x: pierX - 24 * catScale,
+      catMinX,
+      catMaxX,
+      shelterX,
+      fireX,
+      x: catState.x,
       y: pierY - 22 * catScale,
       scale: catScale,
     };
@@ -1015,6 +1134,60 @@
     if (sparks.length > 260) sparks.splice(0, sparks.length - 260);
   }
 
+  function spawnCatHeart(x, y, count = 1) {
+    const n = reducedMotion ? 1 : count;
+    for (let i = 0; i < n; i++) {
+      const spreadX = (Math.random() - 0.5) * 20;
+      catParticles.push({
+        type: "heart",
+        x: x + spreadX,
+        y: y - 4 - Math.random() * 10,
+        vx: (Math.random() - 0.5) * 14,
+        vy: -(22 + Math.random() * 16),
+        swayPhase: Math.random() * Math.PI * 2,
+        size: 4.5 + Math.random() * 2.4,
+        life: 0,
+        maxLife: 1.15 + Math.random() * 0.45,
+        warmGold: i % 2 === 1,
+      });
+    }
+    if (catParticles.length > 44) catParticles.splice(0, catParticles.length - 44);
+  }
+
+  function spawnCatZzz(x, y) {
+    if (reducedMotion) return;
+    catParticles.push({
+      type: "zzz",
+      x: x + (Math.random() - 0.5) * 6,
+      y: y - 6,
+      vx: 7 + Math.random() * 6,
+      vy: -(14 + Math.random() * 7),
+      swayPhase: Math.random() * Math.PI * 2,
+      size: 9 + Math.random() * 3,
+      life: 0,
+      maxLife: 1.9 + Math.random() * 0.5,
+      warmGold: true,
+    });
+    if (catParticles.length > 44) catParticles.splice(0, catParticles.length - 44);
+  }
+
+  function spawnFireEmber(x, y) {
+    if (reducedMotion) return;
+    catParticles.push({
+      type: "ember",
+      x: x + (Math.random() - 0.5) * 12,
+      y: y - 4,
+      vx: (Math.random() - 0.5) * 14,
+      vy: -(20 + Math.random() * 24),
+      swayPhase: Math.random() * Math.PI * 2,
+      size: 1.3 + Math.random() * 1.4,
+      life: 0,
+      maxLife: 0.9 + Math.random() * 0.65,
+      warmGold: Math.random() > 0.4,
+    });
+    if (catParticles.length > 44) catParticles.splice(0, catParticles.length - 44);
+  }
+
   function releaseLantern(startX, startY, withSound = true, countInteraction = true) {
     if (lanterns.length >= 24) lanterns.shift();
     const x =
@@ -1063,27 +1236,114 @@
     if (reducedMotion) renderFrame(0);
   }
 
-  function petCat() {
+  function petCat(options = {}) {
+    const silentMeow = Boolean(options && options.silentMeow);
     const s = activeScene || computeActiveSnapshot();
     const loc = getActiveLocation();
-    catState.happyUntil = sceneClockSec + 2.4;
+    const wasSleeping = catState.mode === "sleep";
+    const isSheltered = s.rainIntensity > 0.25 || s.isStorm;
+
+    catState.happyUntil = sceneClockSec + 2.8;
+    catState.lastInteractAt = sceneClockSec;
+    catState.userCalledTarget = false;
+    catState.targetX = catState.x;
     catState.petCount++;
 
-    const phrases = s.isStorm
-      ? ["petir!", "merapat dulu~", "meong!"]
-      : s.rainIntensity > 0.25
-        ? ["gerimis ya...", "dingin tapi tenang", "meong~"]
-        : s.isNight
-          ? [`malam, ${loc.shortCity}`, "bintangnya terang", "meong~"]
-          : ["anginnya sepoi", "langitnya tenang", "meong~"];
-    catState.bubbleText = phrases[catState.petCount % phrases.length];
-    catState.bubbleUntil = sceneClockSec + 2.6;
+    if (wasSleeping) {
+      catState.mode = "stretch";
+      catState.stretchUntil = sceneClockSec + 1.35;
+    } else if (isSheltered) {
+      catState.mode = "shelter";
+    } else {
+      catState.mode = "sit";
+    }
+    catState.nextDecisionAt = sceneClockSec + 7 + Math.random() * 5;
 
-    spawnSparkBurst(catGeom.x, catGeom.y - 16, 11, "#f7d486");
-    playCatMeow();
+    const phrases = wasSleeping
+      ? ["ngantuk... purr~", "hmm~ elus lagi", "meong... hangat~"]
+      : s.isStorm
+        ? ["petir! berteduh dulu~", "merapat sini~", "meong!"]
+        : isSheltered
+          ? ["berteduh sambil dengar hujan~", "gerimisnya syahdu...", "purr~"]
+          : ambientMixer.fire > 0.1
+            ? ["hangatnya api unggun~", "purr~ nyaman banget", "sini duduk bareng~"]
+            : isZen
+              ? ["tenang sekali...", "purr~", "istirahat dulu ya"]
+              : s.isNight
+                ? [`malam, ${loc.shortCity}`, "bintangnya terang", "purr~ meong"]
+                : ["anginnya sepoi", "langitnya tenang", "purr~ meong"];
+
+    catState.bubbleText = phrases[catState.petCount % phrases.length];
+    catState.bubbleUntil = sceneClockSec + 2.8;
+
+    spawnCatHeart(catGeom.x, catGeom.y - 14 * catGeom.scale, 4);
+    spawnSparkBurst(catGeom.x, catGeom.y - 16 * catGeom.scale, 8, "#f7d486");
+    playCatPurr();
+    if (!silentMeow) {
+      playCatMeow();
+    }
     recordInteraction();
     announce(`Kucing di dermaga menyapa: ${catState.bubbleText}`);
     if (reducedMotion) renderFrame(0);
+  }
+
+  function strokeCat(x, y, dist) {
+    catState.strokeAccum += dist;
+    catState.happyUntil = Math.max(catState.happyUntil, sceneClockSec + 1.9);
+    catState.lastInteractAt = sceneClockSec;
+    if (catState.mode === "sleep" || catState.mode === "walk") {
+      catState.targetX = catState.x;
+      catState.userCalledTarget = false;
+      const s = activeScene || computeActiveSnapshot();
+      catState.mode = s.rainIntensity > 0.25 || s.isStorm ? "shelter" : "sit";
+    }
+    if (catState.strokeAccum >= 22) {
+      catState.strokeAccum = 0;
+      spawnCatHeart(x, y - 6, 1);
+      if (sceneClockSec - catState.lastPurrAt >= 1.35) {
+        playCatPurr();
+        catState.bubbleText = catState.petCount % 2 === 0 ? "purr~ nyaman..." : "elus terus~";
+        catState.bubbleUntil = sceneClockSec + 2.0;
+      }
+      if (reducedMotion) renderFrame(0);
+    }
+  }
+
+  function callCatToPier(targetX) {
+    const s = activeScene || computeActiveSnapshot();
+    const clampedX = clamp(targetX, catGeom.catMinX, catGeom.catMaxX);
+    catState.lastInteractAt = sceneClockSec;
+
+    if (s.isStorm && Math.abs(clampedX - catGeom.shelterX) > 36 * catGeom.scale) {
+      catState.bubbleText = "hujannya deras, di sini aja~";
+      catState.bubbleUntil = sceneClockSec + 2.4;
+      catState.earTwitchUntil = sceneClockSec + 0.35;
+      playCatMeow();
+      announce("Kucing memilih tetap berteduh karena badai.");
+      if (reducedMotion) renderFrame(0);
+      return;
+    }
+
+    if (Math.abs(clampedX - catState.x) < 14 * catGeom.scale) {
+      petCat();
+      return;
+    }
+
+    catState.targetX = clampedX;
+    catState.facing = clampedX >= catState.x ? 1 : -1;
+    catState.mode = "walk";
+    catState.userCalledTarget = true;
+    catState.nextDecisionAt = sceneClockSec + 9 + Math.random() * 4;
+    spawnSparkBurst(clampedX, catGeom.pierY - 4, 6, "#f7d486");
+    playTone(midiToFreq(72), 0.22, "sine", 0.045, 0, 0.01);
+    recordInteraction();
+    announce("Kucing berjalan menghampiri titik di dermaga.");
+    if (reducedMotion) {
+      catState.x = clampedX;
+      catGeom.x = clampedX;
+      catState.mode = "sit";
+      renderFrame(0);
+    }
   }
 
   function triggerSkyChimeAt(x, y, withSound = true) {
@@ -1190,7 +1450,26 @@
     }
   }
 
+  function syncYouTubeVolume() {
+    if (!ytState.player || !ytState.ready) return;
+    const duckFactor = pomo.awaitingConfirm ? POMO_DUCK_FACTOR : 1.0;
+    const pct = soundEnabled ? Math.round(clamp(userVolume * duckFactor, 0, 1) * 100) : 0;
+    try {
+      if (typeof ytState.player.setVolume === "function") {
+        ytState.player.setVolume(pct);
+      }
+      if (pct <= 0 && typeof ytState.player.mute === "function") {
+        ytState.player.mute();
+      } else if (pct > 0 && typeof ytState.player.unMute === "function") {
+        ytState.player.unMute();
+      }
+    } catch {
+      // Abaikan bila iframe sedang dimuat ulang
+    }
+  }
+
   function applyUserVolume(immediate = false) {
+    syncYouTubeVolume();
     if (!audioCtx || !volumeGain) return;
     const now = audioCtx.currentTime;
     const target = userVolumeToGain(userVolume);
@@ -1216,6 +1495,7 @@
   }
 
   function applyProgramDucking(ducked) {
+    syncYouTubeVolume();
     if (!audioCtx || !programGain) return;
     const now = audioCtx.currentTime;
     const target = ducked ? POMO_DUCK_FACTOR : 1.0;
@@ -1331,7 +1611,46 @@
 
       noiseSource.connect(rainFilter).connect(rainGain).connect(programGain);
       noiseSource.connect(windFilter).connect(windGain).connect(programGain);
+
+      // Lapisan detail rintik hujan lembut untuk tekstur hujan manual & live
+      rainDetailFilter = audioCtx.createBiquadFilter();
+      rainDetailFilter.type = "bandpass";
+      rainDetailFilter.frequency.value = 2450;
+      rainDetailFilter.Q.value = 0.85;
+
+      rainDetailGain = audioCtx.createGain();
+      rainDetailGain.gain.value = 0;
+      noiseSource.connect(rainDetailFilter).connect(rainDetailGain).connect(programGain);
       noiseSource.start();
+
+      // Sintesis Jangkrik Malam (seamless loop, 0 KB aset eksternal)
+      cricketsSource = audioCtx.createBufferSource();
+      cricketsSource.buffer = createCricketsBuffer(audioCtx);
+      cricketsSource.loop = true;
+
+      cricketsFilter = audioCtx.createBiquadFilter();
+      cricketsFilter.type = "bandpass";
+      cricketsFilter.frequency.value = 4320;
+      cricketsFilter.Q.value = 1.3;
+
+      cricketsGain = audioCtx.createGain();
+      cricketsGain.gain.value = 0;
+      cricketsSource.connect(cricketsFilter).connect(cricketsGain).connect(programGain);
+      cricketsSource.start();
+
+      // Sintesis Api Unggun Hangat (flame rumble + soft wood crackle)
+      fireSource = audioCtx.createBufferSource();
+      fireSource.buffer = createFireBuffer(audioCtx);
+      fireSource.loop = true;
+
+      fireFilter = audioCtx.createBiquadFilter();
+      fireFilter.type = "lowpass";
+      fireFilter.frequency.value = 1850;
+
+      fireGain = audioCtx.createGain();
+      fireGain.gain.value = 0;
+      fireSource.connect(fireFilter).connect(fireGain).connect(programGain);
+      fireSource.start();
 
       if (soundEnabled && audioCtx.state === "running") {
         fadeParamDownToUp(dryGateGain.gain, 1.0, 1.4);
@@ -1369,21 +1688,273 @@
     return audioCtx;
   }
 
+  function createCricketsBuffer(context) {
+    const sr = context.sampleRate || 48000;
+    const durationSec = 5.0;
+    const len = Math.floor(sr * durationSec);
+    const buf = context.createBuffer(1, len, sr);
+    const ch = buf.getChannelData(0);
+    const voices = [
+      { freq: 4080, offset: 0.06, period: 0.88, active: 0.34, pulseHz: 22, amp: 0.22 },
+      { freq: 4340, offset: 0.31, period: 1.12, active: 0.28, pulseHz: 25, amp: 0.14 },
+      { freq: 4590, offset: 0.67, period: 1.35, active: 0.24, pulseHz: 19, amp: 0.09 },
+    ];
+    const edgeSamples = Math.floor(sr * 0.08);
+    const twoPi = Math.PI * 2;
+
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      let sample = 0;
+      for (let v = 0; v < voices.length; v++) {
+        const voice = voices[v];
+        const cycle = (t + voice.offset) % voice.period;
+        if (cycle < voice.active) {
+          const u = cycle / voice.active;
+          const envShape = Math.sin(Math.PI * u);
+          const pulse = 0.5 - 0.5 * Math.cos(twoPi * voice.pulseHz * cycle);
+          const tone = Math.sin(twoPi * voice.freq * t);
+          sample += tone * envShape * pulse * voice.amp;
+        }
+      }
+      let edge = 1;
+      if (i < edgeSamples) edge = i / edgeSamples;
+      else if (i > len - edgeSamples) edge = (len - i) / edgeSamples;
+      ch[i] = sample * edge;
+    }
+    return buf;
+  }
+
+  function createFireBuffer(context) {
+    const sr = context.sampleRate || 48000;
+    const durationSec = 4.5;
+    const len = Math.floor(sr * durationSec);
+    const buf = context.createBuffer(1, len, sr);
+    const ch = buf.getChannelData(0);
+    const edgeSamples = Math.floor(sr * 0.08);
+    const twoPi = Math.PI * 2;
+
+    // 1. Tubuh api hangat berbasis brown noise berdenyut lembut
+    let brown = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      const white = Math.random() * 2 - 1;
+      brown = clamp((brown + 0.024 * white) / 1.024, -1, 1);
+      const flicker =
+        0.56 +
+        0.24 * Math.sin(twoPi * 1.11 * t) +
+        0.14 * Math.sin(twoPi * 2.22 * t + 1.1) +
+        0.07 * Math.sin(twoPi * 4.0 * t + 0.4);
+      let edge = 1;
+      if (i < edgeSamples) edge = i / edgeSamples;
+      else if (i > len - edgeSamples) edge = (len - i) / edgeSamples;
+      ch[i] = brown * flicker * 1.55 * edge;
+    }
+
+    // 2. Gemericik lembut kayu terbakar (crackle & pop halus)
+    const crackleCount = 26;
+    for (let c = 0; c < crackleCount; c++) {
+      const startSec = 0.14 + ((c + 0.35 + Math.random() * 0.5) / crackleCount) * (durationSec - 0.28);
+      const startIdx = Math.floor(startSec * sr);
+      const popLen = Math.floor(sr * (0.005 + Math.random() * 0.01));
+      const peak = 0.18 + Math.random() * 0.32;
+      let prev = 0;
+      for (let j = 0; j < popLen && startIdx + j < len; j++) {
+        const decay = Math.exp((-j / popLen) * 5.2);
+        const raw = Math.random() * 2 - 1;
+        const crisp = raw - prev * 0.68;
+        prev = raw;
+        ch[startIdx + j] = clamp(ch[startIdx + j] + crisp * decay * peak, -1, 1);
+      }
+    }
+
+    return buf;
+  }
+
+  function loadAmbientMixerState() {
+    try {
+      if (typeof localStorage === "undefined") return;
+      const raw = localStorage.getItem(AMBIENT_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return;
+      if (parsed.rain === null) {
+        ambientMixer.rain = null;
+      } else if (typeof parsed.rain === "number" && Number.isFinite(parsed.rain)) {
+        ambientMixer.rain = clamp(parsed.rain, 0, 1);
+      }
+      if (parsed.wind === null) {
+        ambientMixer.wind = null;
+      } else if (typeof parsed.wind === "number" && Number.isFinite(parsed.wind)) {
+        ambientMixer.wind = clamp(parsed.wind, 0, 1);
+      }
+      if (typeof parsed.crickets === "number" && Number.isFinite(parsed.crickets)) {
+        ambientMixer.crickets = clamp(parsed.crickets, 0, 1);
+      }
+      if (typeof parsed.fire === "number" && Number.isFinite(parsed.fire)) {
+        ambientMixer.fire = clamp(parsed.fire, 0, 1);
+      }
+    } catch {
+      // Abaikan jika penyimpanan lokal tidak tersedia
+    }
+  }
+
+  function saveAmbientMixerState() {
+    try {
+      if (typeof localStorage === "undefined") return;
+      localStorage.setItem(AMBIENT_STORAGE_KEY, JSON.stringify(ambientMixer));
+    } catch {
+      // Abaikan kegagalan penyimpanan
+    }
+  }
+
+  function getEffectiveAmbientLevels(s) {
+    const snap = s || activeScene || computeActiveSnapshot();
+    const rainLevel = ambientMixer.rain === null ? snap.rainIntensity : ambientMixer.rain;
+    const windLevel = ambientMixer.wind === null ? snap.windFactor : ambientMixer.wind;
+    return {
+      rainAuto: ambientMixer.rain === null,
+      windAuto: ambientMixer.wind === null,
+      rain: clamp(rainLevel, 0, 1),
+      wind: clamp(windLevel, 0, 1),
+      crickets: clamp(ambientMixer.crickets, 0, 1),
+      fire: clamp(ambientMixer.fire, 0, 1),
+    };
+  }
+
+  function matchesAmbientPreset(presetObj) {
+    const close = (a, b) => (a === null || b === null ? a === b : Math.abs(a - b) <= 0.02);
+    return (
+      close(ambientMixer.rain, presetObj.rain) &&
+      close(ambientMixer.wind, presetObj.wind) &&
+      close(ambientMixer.crickets, presetObj.crickets) &&
+      close(ambientMixer.fire, presetObj.fire)
+    );
+  }
+
+  function getActiveAmbientPreset() {
+    for (const [name, preset] of Object.entries(AMBIENT_PRESETS)) {
+      if (matchesAmbientPreset(preset)) return name;
+    }
+    return null;
+  }
+
+  function updateAmbientMixerUI() {
+    const eff = getEffectiveAmbientLevels(activeScene);
+    const rainPct = Math.round(eff.rain * 100);
+    const windPct = Math.round(eff.wind * 100);
+    const cricketsPct = Math.round(eff.crickets * 100);
+    const firePct = Math.round(eff.fire * 100);
+
+    if (mixRainSlider) mixRainSlider.value = String(rainPct);
+    if (mixRainValue) {
+      mixRainValue.textContent = eff.rainAuto ? "Auto" : `${rainPct}%`;
+      mixRainValue.classList.toggle("is-auto", eff.rainAuto);
+      mixRainValue.classList.toggle("is-active", !eff.rainAuto && rainPct > 0);
+    }
+
+    if (mixWindSlider) mixWindSlider.value = String(windPct);
+    if (mixWindValue) {
+      mixWindValue.textContent = eff.windAuto ? "Auto" : `${windPct}%`;
+      mixWindValue.classList.toggle("is-auto", eff.windAuto);
+      mixWindValue.classList.toggle("is-active", !eff.windAuto && windPct > 0);
+    }
+
+    if (mixCricketsSlider) mixCricketsSlider.value = String(cricketsPct);
+    if (mixCricketsValue) {
+      mixCricketsValue.textContent = `${cricketsPct}%`;
+      mixCricketsValue.classList.toggle("is-active", cricketsPct > 0);
+    }
+
+    if (mixFireSlider) mixFireSlider.value = String(firePct);
+    if (mixFireValue) {
+      mixFireValue.textContent = `${firePct}%`;
+      mixFireValue.classList.toggle("is-active", firePct > 0);
+    }
+
+    const activePreset = getActiveAmbientPreset();
+    ambientPresetBtns.forEach((btn) => {
+      const active = btn.dataset.ambientPreset === activePreset;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  function applyAmbientPreset(presetKey) {
+    const preset = AMBIENT_PRESETS[presetKey];
+    if (!preset) return;
+    ambientMixer.rain = preset.rain;
+    ambientMixer.wind = preset.wind;
+    ambientMixer.crickets = preset.crickets;
+    ambientMixer.fire = preset.fire;
+    saveAmbientMixerState();
+    if (soundEnabled) ensureAudio();
+    updateAmbientMixerUI();
+    syncAudioAmbience();
+    const labelMap = {
+      auto: "Otomatis mengikuti cuaca live",
+      cozyRain: "Hujan Hangat dengan api unggun",
+      calmNight: "Malam Tenang dengan jangkrik",
+    };
+    announce(`Mixer suasana: ${labelMap[presetKey] || presetKey}`);
+    if (reducedMotion) renderFrame(0);
+  }
+
+  function setAmbientChannel(channel, rawPct) {
+    const val = clamp((parseInt(rawPct, 10) || 0) / 100, 0, 1);
+    if (!(channel in ambientMixer)) return;
+    ambientMixer[channel] = val;
+    saveAmbientMixerState();
+    if (soundEnabled) ensureAudio();
+    updateAmbientMixerUI();
+    syncAudioAmbience();
+    if (reducedMotion) renderFrame(0);
+  }
+
   function syncAudioAmbience() {
     if (!audioCtx || !rainGain || !windGain) return;
     const now = audioCtx.currentTime;
     const s = activeScene;
     if (!soundEnabled || !s) return;
 
-    const rainTarget = s.rainIntensity > 0.03 ? 0.03 + s.rainIntensity * 0.18 : 0;
-    const rainCutoff = 700 + s.rainIntensity * 2200;
+    const eff = getEffectiveAmbientLevels(s);
+
+    const rainTarget = eff.rainAuto
+      ? eff.rain > 0.03
+        ? 0.03 + eff.rain * 0.18
+        : 0
+      : eff.rain > 0.005
+        ? 0.02 + Math.pow(eff.rain, 1.2) * 0.23
+        : 0;
+    const rainCutoff = 700 + eff.rain * 2200;
     rainGain.gain.setTargetAtTime(rainTarget, now, 0.25);
     rainFilter.frequency.setTargetAtTime(rainCutoff, now, 0.25);
 
-    const windTarget = 0.012 + s.windFactor * 0.048;
-    const windFreq = 260 + s.windFactor * 360;
+    if (rainDetailGain) {
+      const detailTarget = rainTarget > 0 ? rainTarget * 0.22 : 0;
+      rainDetailGain.gain.setTargetAtTime(detailTarget, now, 0.25);
+    }
+
+    const windSway = Math.sin(sceneClockSec * 0.42) * 28;
+    const windTarget = eff.windAuto
+      ? 0.012 + eff.wind * 0.048
+      : eff.wind > 0.005
+        ? Math.pow(eff.wind, 1.25) * 0.13
+        : 0;
+    const windFreq = clamp(260 + eff.wind * 380 + windSway, 180, 780);
     windGain.gain.setTargetAtTime(windTarget, now, 0.3);
     windFilter.frequency.setTargetAtTime(windFreq, now, 0.3);
+
+    if (cricketsGain) {
+      const cricketsTarget = eff.crickets > 0.005 ? Math.pow(eff.crickets, 1.28) * 0.16 : 0;
+      cricketsGain.gain.setTargetAtTime(cricketsTarget, now, 0.28);
+    }
+
+    if (fireGain && fireFilter) {
+      const fireTarget = eff.fire > 0.005 ? Math.pow(eff.fire, 1.2) * 0.27 : 0;
+      const fireCutoff = 1350 + eff.fire * 1350;
+      fireGain.gain.setTargetAtTime(fireTarget, now, 0.25);
+      fireFilter.frequency.setTargetAtTime(fireCutoff, now, 0.25);
+    }
   }
 
   function isDataSaverEnabled() {
@@ -1635,6 +2206,15 @@
   }
 
   function updateNowPlayingUI(fallbackTrack = null) {
+    if (ytState.active && ytState.track) {
+      if (nowPlayingText) {
+        nowPlayingText.textContent = ytState.track.title;
+      }
+      if (nowPlayingLine) {
+        nowPlayingLine.hidden = !soundEnabled;
+      }
+      return;
+    }
     const playingTrack =
       activeDeck && (!activeDeck.el.paused || activeDeck.fadingOutForLoop)
         ? getTrackById(activeDeck.trackId)
@@ -1774,7 +2354,11 @@
   }
 
   function scheduleLoopAfterGap(finishedDeck) {
-    if (!soundEnabled || finishedDeck !== activeDeck) return;
+    if (!soundEnabled || ytState.active || finishedDeck !== activeDeck) return;
+    if (manualCatalogTrackId) {
+      manualCatalogTrackId = null;
+      syncMusicOverrideUI();
+    }
     clearLoopGap();
     const upcomingMood = selectScheduledMood(activeScene || computeActiveSnapshot());
     const upcoming = reserveNextTrackForMood(upcomingMood, lastPlayedTrackId);
@@ -1792,7 +2376,7 @@
       loopGapTimer = null;
       pendingLoopMood = null;
       pendingLoopTrackId = null;
-      if (!soundEnabled) return;
+      if (!soundEnabled || ytState.active) return;
       const finalMood = selectScheduledMood(activeScene || computeActiveSnapshot());
       const nextTrack = consumeNextTrackForMood(finalMood, lastPlayedTrackId);
       if (!nextTrack) return;
@@ -1981,6 +2565,11 @@
   });
 
   function syncMusicSchedule(forceStart = false, options = {}) {
+    if (ytState.active) {
+      updateNowPlayingUI();
+      return;
+    }
+
     const fromUnmute = Boolean(options && options.fromUnmute);
     const waitUntilFinish = !isSimulationMode();
     const s = activeScene || computeActiveSnapshot();
@@ -1988,16 +2577,25 @@
 
     const activeTrack = getTrackById(activeDeck.trackId);
     const resumableTrack = getResumableTrack(activeDeck);
+    const isManualResumable = Boolean(
+      manualCatalogTrackId && resumableTrack && resumableTrack.id === manualCatalogTrackId
+    );
     const shouldResumeTrack = Boolean(
-      fromUnmute && resumableTrack && (waitUntilFinish || trackMatchesMood(resumableTrack, scheduledMood))
+      fromUnmute &&
+        resumableTrack &&
+        (isManualResumable || waitUntilFinish || trackMatchesMood(resumableTrack, scheduledMood))
     );
 
+    const isPlayingManual = Boolean(
+      manualCatalogTrackId && !activeDeck.el.paused && activeTrack && activeTrack.id === manualCatalogTrackId
+    );
     const isPlayingMatchingMood = Boolean(
       !activeDeck.el.paused && activeTrack && trackMatchesMood(activeTrack, scheduledMood)
     );
-    const previewTrack = isPlayingMatchingMood
-      ? activeTrack
-      : reserveNextTrackForMood(scheduledMood, activeDeck.trackId || lastPlayedTrackId);
+    const previewTrack =
+      isPlayingManual || isPlayingMatchingMood
+        ? activeTrack
+        : reserveNextTrackForMood(scheduledMood, activeDeck.trackId || lastPlayedTrackId);
     currentScheduledTrack = previewTrack;
 
     updateNowPlayingUI(shouldResumeTrack ? resumableTrack : currentScheduledTrack);
@@ -2053,7 +2651,7 @@
     }
 
     if (!activeDeck.el.paused && activeTrack) {
-      if (trackMatchesMood(activeTrack, scheduledMood) && !activeDeck.fadingOutForLoop) {
+      if ((isPlayingManual || trackMatchesMood(activeTrack, scheduledMood)) && !activeDeck.fadingOutForLoop) {
         return;
       }
       if (waitUntilFinish) {
@@ -2230,6 +2828,58 @@
     playTone(580, 0.18, "triangle", 0.08, 0, 0.015);
   }
 
+  function playCatPurr() {
+    if (!soundEnabled || !ensureAudio() || !sfxGain) return;
+    if (sceneClockSec - catState.lastPurrAt < 1.15) return;
+    catState.lastPurrAt = sceneClockSec;
+
+    const now = audioCtx.currentTime;
+    const dur = 1.45;
+
+    const oscLow = audioCtx.createOscillator();
+    oscLow.type = "triangle";
+    oscLow.frequency.setValueAtTime(52, now);
+
+    const oscWarm = audioCtx.createOscillator();
+    oscWarm.type = "sine";
+    oscWarm.frequency.setValueAtTime(104, now);
+
+    const warmMix = audioCtx.createGain();
+    warmMix.gain.setValueAtTime(0.35, now);
+
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(190, now);
+
+    const ampMod = audioCtx.createGain();
+    ampMod.gain.setValueAtTime(0.58, now);
+
+    const lfo = audioCtx.createOscillator();
+    lfo.type = "sine";
+    lfo.frequency.setValueAtTime(26, now);
+
+    const lfoDepth = audioCtx.createGain();
+    lfoDepth.gain.setValueAtTime(0.42, now);
+
+    const envGain = audioCtx.createGain();
+    envGain.gain.setValueAtTime(0.0001, now);
+    envGain.gain.linearRampToValueAtTime(0.09, now + 0.24);
+    envGain.gain.linearRampToValueAtTime(0.075, now + 0.92);
+    envGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    oscLow.connect(filter);
+    oscWarm.connect(warmMix).connect(filter);
+    filter.connect(ampMod).connect(envGain).connect(sfxGain);
+    lfo.connect(lfoDepth).connect(ampMod.gain);
+
+    oscLow.start(now);
+    oscWarm.start(now);
+    lfo.start(now);
+    oscLow.stop(now + dur + 0.04);
+    oscWarm.stop(now + dur + 0.04);
+    lfo.stop(now + dur + 0.04);
+  }
+
   function getSoundIconMarkup(isOn, pct) {
     if (!isOn || pct <= 0) {
       return '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><line x1="22" y1="9" x2="16" y2="15" /><line x1="16" y1="9" x2="22" y2="15" />';
@@ -2315,10 +2965,29 @@
       }
 
       syncMusicSchedule(true, { fromUnmute: true });
+      if (ytState.active && ytState.player && ytState.ready) {
+        syncYouTubeVolume();
+        try {
+          if (typeof ytState.player.playVideo === "function") ytState.player.playVideo();
+        } catch {
+          // Abaikan jika iframe belum siap
+        }
+      }
     } else {
       soundEnabled = false;
       dryGateOpen = false;
       clearLoopGap();
+
+      if (ytState.active && ytState.player && ytState.ready) {
+        syncYouTubeVolume();
+        try {
+          if (typeof ytState.player.pauseVideo === "function") ytState.player.pauseVideo();
+        } catch {
+          // Abaikan jika iframe belum siap
+        }
+        ytState.playing = false;
+        updateYouTubeMiniUI();
+      }
 
       if (audioCtx && dryGateGain && reverbSendGain) {
         const now = audioCtx.currentTime;
@@ -2739,101 +3408,484 @@
     }
   }
 
+  function fillRoundRectSafe(x, y, w, h, r) {
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") {
+      ctx.roundRect(x, y, w, h, r);
+    } else {
+      ctx.rect(x, y, w, h);
+    }
+  }
+
+  function drawHeartShape(x, y, size) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + size * 0.35);
+    ctx.bezierCurveTo(
+      x - size * 0.95,
+      y - size * 0.25,
+      x - size * 0.55,
+      y - size * 1.05,
+      x,
+      y - size * 0.42
+    );
+    ctx.bezierCurveTo(
+      x + size * 0.55,
+      y - size * 1.05,
+      x + size * 0.95,
+      y - size * 0.25,
+      x,
+      y + size * 0.35
+    );
+    ctx.closePath();
+    ctx.fill();
+  }
+
   function drawPierAndCat(s) {
-    const px = catGeom.pierX;
+    const pLeft = catGeom.pierLeft;
+    const pRight = catGeom.pierRight;
     const py = catGeom.pierY;
     const sc = catGeom.scale;
+    const shelterX = catGeom.shelterX;
+    const fireX = catGeom.fireX;
+    const fireLevel = clamp(ambientMixer.fire || 0, 0, 1);
     const plankColor = lerpHex("#152024", "#3d332a", s.daylight);
     const postColor = lerpHex("#0b1215", "#27201a", s.daylight);
+    const roofColor = lerpHex("#0f191d", "#302720", s.daylight);
 
-    // Dermaga kayu di sisi kanan
     ctx.save();
-    ctx.fillStyle = postColor;
-    ctx.fillRect(px - 44 * sc, py + 4, 7 * sc, 28 * sc);
-    ctx.fillRect(px + 22 * sc, py + 4, 7 * sc, 24 * sc);
 
-    ctx.fillStyle = plankColor;
+    // Tiang kayu dermaga + bayangan lembut di air
+    const midPostX = Math.round((pLeft + shelterX) * 0.5);
+    const postXs = [pLeft + 14 * sc, midPostX, shelterX - 18 * sc];
+    for (const postX of postXs) {
+      ctx.fillStyle = "rgba(5, 10, 14, 0.22)";
+      ctx.fillRect(postX + 1 * sc, py + 28 * sc, 5 * sc, 16 * sc);
+      ctx.fillStyle = postColor;
+      ctx.fillRect(postX, py + 4, 6.5 * sc, 28 * sc);
+    }
+
+    // Kanopi teduh dermaga di ujung kanan (tempat kucing berteduh saat hujan)
+    const canopyLeft = shelterX - 38 * sc;
+    const canopyRight = viewW + 10;
+    const canopyTopY = py - 52 * sc;
+    ctx.fillStyle = postColor;
+    ctx.fillRect(shelterX - 30 * sc, canopyTopY + 4 * sc, 3.8 * sc, py - canopyTopY - 2 * sc);
+
+    // Atap kayu miring minimalis
+    ctx.fillStyle = roofColor;
     ctx.beginPath();
-    ctx.roundRect(px - 56 * sc, py - 2, viewW - (px - 56 * sc) + 12, 9 * sc, 3);
+    ctx.moveTo(canopyLeft - 4 * sc, canopyTopY + 5 * sc);
+    ctx.lineTo(canopyRight, canopyTopY - 3 * sc);
+    ctx.lineTo(canopyRight, canopyTopY + 3 * sc);
+    ctx.lineTo(canopyLeft - 2 * sc, canopyTopY + 9 * sc);
+    ctx.closePath();
     ctx.fill();
 
-    // Siluet kucing duduk di tepi dermaga
-    const cx = catGeom.x;
-    const cy = catGeom.y;
-    const isHappy = sceneClockSec < catState.happyUntil;
-    const bob = isHappy ? Math.sin(sceneClockSec * 14) * 1.4 : 0;
-
-    // Ekor melengkung halus
-    const tailWag = Math.sin(catState.tailPhase) * (isHappy ? 9 : 4.5);
-    ctx.strokeStyle = "#0a1216";
-    ctx.lineWidth = 4.2 * sc;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(cx + 9 * sc, cy + 16 * sc);
-    ctx.quadraticCurveTo(
-      cx + 26 * sc,
-      cy + 14 * sc + tailWag * 0.4,
-      cx + 23 * sc + tailWag * 0.45,
-      cy - 1 * sc
+    // Lentera gantung kecil di bawah kanopi (menyala hangat saat senja/malam/hujan)
+    const lanternGlowStrength = clamp(
+      (1 - s.daylight) * 0.85 + s.rainIntensity * 0.35 + (isZen ? 0.15 : 0),
+      0.08,
+      1
     );
+    const lampX = shelterX - 24 * sc;
+    const lampY = canopyTopY + 15 * sc;
+    ctx.strokeStyle = postColor;
+    ctx.lineWidth = 1.2 * sc;
+    ctx.beginPath();
+    ctx.moveTo(lampX, canopyTopY + 7 * sc);
+    ctx.lineTo(lampX, lampY - 3 * sc);
     ctx.stroke();
 
-    // Badan duduk
-    ctx.fillStyle = "#0a1216";
+    if (lanternGlowStrength > 0.12) {
+      const lampHalo = ctx.createRadialGradient(lampX, lampY, 1, lampX, lampY, 34 * sc);
+      lampHalo.addColorStop(0, `rgba(255, 214, 134, ${(0.42 * lanternGlowStrength).toFixed(3)})`);
+      lampHalo.addColorStop(0.5, `rgba(244, 184, 92, ${(0.14 * lanternGlowStrength).toFixed(3)})`);
+      lampHalo.addColorStop(1, "rgba(244, 184, 92, 0)");
+      ctx.fillStyle = lampHalo;
+      ctx.beginPath();
+      ctx.arc(lampX, lampY, 34 * sc, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = lerpHex("#4b4338", "#ffd78a", lanternGlowStrength);
     ctx.beginPath();
-    ctx.ellipse(cx + 1 * sc, cy + 9 * sc + bob * 0.4, 11.5 * sc, 13 * sc, 0, 0, Math.PI * 2);
+    ctx.arc(lampX, lampY, 2.7 * sc, 0, Math.PI * 2);
     ctx.fill();
 
-    // Kepala
-    const headX = cx - 2 * sc;
-    const headY = cy - 6 * sc + bob;
-    ctx.beginPath();
-    ctx.arc(headX, headY, 9.2 * sc, 0, Math.PI * 2);
+    // Papan dermaga kayu utama + garis pantulan halus
+    ctx.fillStyle = plankColor;
+    fillRoundRectSafe(pLeft, py - 2, pRight - pLeft, 8.8 * sc, 3);
     ctx.fill();
 
-    // Telinga kiri & kanan
-    ctx.beginPath();
-    ctx.moveTo(headX - 8.5 * sc, headY - 3 * sc);
-    ctx.lineTo(headX - 10.5 * sc, headY - 14.5 * sc);
-    ctx.lineTo(headX - 1.5 * sc, headY - 8.5 * sc);
-    ctx.closePath();
-    ctx.fill();
+    ctx.fillStyle = `rgba(246, 239, 226, ${(0.08 + s.daylight * 0.08).toFixed(3)})`;
+    ctx.fillRect(pLeft + 2, py - 2, Math.max(0, pRight - pLeft - 4), 1.2);
 
-    ctx.beginPath();
-    ctx.moveTo(headX + 8.5 * sc, headY - 3 * sc);
-    ctx.lineTo(headX + 10.5 * sc, headY - 14.5 * sc);
-    ctx.lineTo(headX + 1.5 * sc, headY - 8.5 * sc);
-    ctx.closePath();
-    ctx.fill();
+    // Api unggun kecil di dermaga bila kanal Api Unggun aktif di Ambient Mixer
+    if (fireLevel > 0.04) {
+      const flicker = reducedMotion
+        ? 0.92
+        : 0.85 + Math.sin(sceneClockSec * 9.5) * 0.09 + Math.sin(sceneClockSec * 17.3) * 0.06;
+      const glowR = (30 + fireLevel * 38) * sc * flicker;
+      const fireY = py - 5 * sc;
 
-    // Mata mengikuti pointer pelan + kedipan
+      // Pendaran hangat di dermaga
+      const fireHalo = ctx.createRadialGradient(fireX, fireY, 2, fireX, fireY, glowR);
+      fireHalo.addColorStop(0, `rgba(255, 198, 108, ${(0.42 * fireLevel * flicker).toFixed(3)})`);
+      fireHalo.addColorStop(0.45, `rgba(245, 132, 58, ${(0.18 * fireLevel * flicker).toFixed(3)})`);
+      fireHalo.addColorStop(1, "rgba(245, 120, 48, 0)");
+      ctx.fillStyle = fireHalo;
+      ctx.beginPath();
+      ctx.arc(fireX, fireY, glowR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pantulan hangat di permukaan air
+      const waterReflect = ctx.createRadialGradient(
+        fireX,
+        py + 18 * sc,
+        1,
+        fireX,
+        py + 18 * sc,
+        (24 + fireLevel * 20) * sc
+      );
+      waterReflect.addColorStop(0, `rgba(255, 162, 74, ${(0.24 * fireLevel * flicker).toFixed(3)})`);
+      waterReflect.addColorStop(1, "rgba(255, 162, 74, 0)");
+      ctx.fillStyle = waterReflect;
+      ctx.beginPath();
+      ctx.ellipse(fireX, py + 18 * sc, (26 + fireLevel * 18) * sc, 9 * sc, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Wadah tungku kecil + lidah api
+      ctx.fillStyle = "#0b1216";
+      ctx.beginPath();
+      ctx.moveTo(fireX - 9 * sc, py - 2);
+      ctx.lineTo(fireX - 7 * sc, py - 6.5 * sc);
+      ctx.lineTo(fireX + 7 * sc, py - 6.5 * sc);
+      ctx.lineTo(fireX + 9 * sc, py - 2);
+      ctx.closePath();
+      ctx.fill();
+
+      const flameH = (7 + fireLevel * 9.5) * sc * flicker;
+      const sway = reducedMotion ? 0 : Math.sin(sceneClockSec * 12) * 1.4 * sc;
+      ctx.fillStyle = "rgba(255, 148, 62, 0.88)";
+      ctx.beginPath();
+      ctx.moveTo(fireX - 5.5 * sc, py - 6 * sc);
+      ctx.quadraticCurveTo(fireX - 4 * sc, py - 6 * sc - flameH * 0.7, fireX + sway, py - 6 * sc - flameH);
+      ctx.quadraticCurveTo(fireX + 4.5 * sc, py - 6 * sc - flameH * 0.65, fireX + 5.5 * sc, py - 6 * sc);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(255, 232, 164, 0.92)";
+      ctx.beginPath();
+      ctx.moveTo(fireX - 2.6 * sc, py - 6 * sc);
+      ctx.quadraticCurveTo(fireX - 1.5 * sc, py - 6 * sc - flameH * 0.45, fireX + sway * 0.5, py - 6 * sc - flameH * 0.62);
+      ctx.quadraticCurveTo(fireX + 1.8 * sc, py - 6 * sc - flameH * 0.4, fireX + 2.6 * sc, py - 6 * sc);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Siluet kucing interaktif di atas papan dermaga
+    const cx = catGeom.x;
+    const isHappy = sceneClockSec < catState.happyUntil;
     const blinking = sceneClockSec < catState.blinkUntil;
-    const lookDx = clamp((pointer.x - headX) / 260, -1.4, 1.4);
-    const lookDy = clamp((pointer.y - headY) / 260, -1, 1);
+    const earTwitch = sceneClockSec < catState.earTwitchUntil ? 2.2 : 0;
+    const mode = catState.mode;
+    const dir = catState.facing === 1 ? -1 : 1; // +1 menghadap kiri (kanonikal), -1 menghadap kanan
+    const catBodyColor = "#0a1216";
 
-    ctx.strokeStyle = "#f4cf7a";
-    ctx.fillStyle = "#f4cf7a";
-    ctx.lineWidth = 1.4 * sc;
-    if (isHappy) {
-      // Mata melengkung senang (^ ^)
-      [-3.4, 3.4].forEach((ox) => {
+    ctx.save();
+    ctx.translate(cx, py - 1);
+    ctx.scale(dir * sc, sc);
+
+    if (mode === "sleep") {
+      // Pose meringkuk tidur dengan napas lembut
+      const breath = reducedMotion ? 0 : Math.sin(catState.sleepPhase) * 0.75;
+      ctx.fillStyle = catBodyColor;
+
+      // Ekor melingkar rapi di depan badan
+      ctx.strokeStyle = catBodyColor;
+      ctx.lineWidth = 3.8;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(12.5, -4);
+      ctx.quadraticCurveTo(16.5, -1.5, 4, -1.8);
+      ctx.quadraticCurveTo(-7, -1.2, -13.5, -3.5);
+      ctx.stroke();
+
+      // Tubuh meringkuk
+      ctx.beginPath();
+      ctx.ellipse(2, -7.8 - breath * 0.35, 14.2, 8.2 + breath * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Kepala rebah nyaman
+      const headX = -8.5;
+      const headY = -8.8 - breath * 0.25;
+      ctx.beginPath();
+      ctx.arc(headX, headY, 7.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Telinga santai sedikit rebah
+      ctx.beginPath();
+      ctx.moveTo(headX - 5.5, headY - 3);
+      ctx.lineTo(headX - 6.8, headY - 11.4);
+      ctx.lineTo(headX - 0.5, headY - 6.4);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(headX + 5.8, headY - 3);
+      ctx.lineTo(headX + 6.6, headY - 10.6);
+      ctx.lineTo(headX + 1.2, headY - 6.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Mata terpejam damai
+      ctx.strokeStyle = "rgba(244, 207, 122, 0.76)";
+      ctx.lineWidth = 1.3;
+      [-2.8, 2.3].forEach((ox) => {
         ctx.beginPath();
-        ctx.arc(headX + ox * sc, headY + 0.5 * sc, 2.1 * sc, Math.PI, 0);
+        ctx.arc(headX + ox, headY + 0.4, 1.7, 0.15 * Math.PI, 0.85 * Math.PI);
         ctx.stroke();
       });
-    } else if (blinking) {
-      [-3.4, 3.4].forEach((ox) => {
+    } else if (mode === "walk") {
+      // Pose berjalan santai 4 kaki di papan dermaga
+      const p = catState.walkPhase;
+      const stepA = Math.sin(p) * 5.2;
+      const stepB = Math.sin(p + Math.PI) * 5.2;
+      const stepBob = Math.abs(Math.sin(p)) * 1.4;
+
+      // Ekor tegak melengkung saat berjalan
+      const tailSway = Math.sin(p * 0.7 + catState.tailPhase) * 3.2;
+      ctx.strokeStyle = catBodyColor;
+      ctx.lineWidth = 3.8;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(12, -13.5 - stepBob);
+      ctx.quadraticCurveTo(21, -17 - stepBob, 19 + tailSway * 0.45, -28 - stepBob * 0.5);
+      ctx.stroke();
+
+      // 4 kaki melangkah bergantian
+      ctx.lineWidth = 3.2;
+      const legs = [
+        { hipX: -8.5, swing: stepA },
+        { hipX: -4.5, swing: stepB },
+        { hipX: 6.5, swing: stepB },
+        { hipX: 10.5, swing: stepA },
+      ];
+      for (const leg of legs) {
+        const lift = Math.max(0, -Math.cos(leg.swing > 0 ? p : p + Math.PI)) * 1.6;
         ctx.beginPath();
-        ctx.moveTo(headX + (ox - 1.8) * sc, headY);
-        ctx.lineTo(headX + (ox + 1.8) * sc, headY);
+        ctx.moveTo(leg.hipX, -10.5 - stepBob);
+        ctx.lineTo(leg.hipX + leg.swing * 0.75, -1.2 - lift);
+        ctx.stroke();
+      }
+
+      // Badan ramping berjalan
+      ctx.fillStyle = catBodyColor;
+      ctx.beginPath();
+      ctx.ellipse(1, -13.2 - stepBob, 13.8, 6.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Kepala sigap menghadap arah jalan
+      const headX = -13.2;
+      const headY = -19.8 - stepBob * 0.8;
+      ctx.beginPath();
+      ctx.arc(headX, headY, 7.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Telinga
+      ctx.beginPath();
+      ctx.moveTo(headX - 6.6, headY - 2.6);
+      ctx.lineTo(headX - 8.2, headY - 12.2 + earTwitch * 0.4);
+      ctx.lineTo(headX - 1.2, headY - 6.8);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(headX + 6.4, headY - 2.6);
+      ctx.lineTo(headX + 7.6, headY - 11.8);
+      ctx.lineTo(headX + 1.2, headY - 6.8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Mata emas fokus ke depan
+      ctx.fillStyle = "#f4cf7a";
+      ctx.strokeStyle = "#f4cf7a";
+      ctx.lineWidth = 1.3;
+      if (blinking) {
+        [-3.2, 1.4].forEach((ox) => {
+          ctx.beginPath();
+          ctx.moveTo(headX + ox - 1.4, headY - 0.3);
+          ctx.lineTo(headX + ox + 1.4, headY - 0.3);
+          ctx.stroke();
+        });
+      } else {
+        [-3.2, 1.4].forEach((ox) => {
+          ctx.beginPath();
+          ctx.arc(headX + ox - 0.5, headY - 0.3, 1.45, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+    } else if (mode === "stretch") {
+      // Pose menggeliat manja (dada rendah, pinggul naik)
+      ctx.fillStyle = catBodyColor;
+      ctx.strokeStyle = catBodyColor;
+      ctx.lineCap = "round";
+
+      // Ekor tinggi melengkung
+      ctx.lineWidth = 3.8;
+      ctx.beginPath();
+      ctx.moveTo(12, -16);
+      ctx.quadraticCurveTo(21, -21, 17, -32);
+      ctx.stroke();
+
+      // Kaki depan menjulur & kaki belakang tegak
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(-8, -7);
+      ctx.lineTo(-21, -1.6);
+      ctx.moveTo(9.5, -14);
+      ctx.lineTo(11, -1.2);
+      ctx.moveTo(6, -13);
+      ctx.lineTo(7, -1.2);
+      ctx.stroke();
+
+      // Tubuh melengkung menggeliat
+      ctx.beginPath();
+      ctx.moveTo(-11, -8.5);
+      ctx.quadraticCurveTo(-1, -6, 9.5, -16);
+      ctx.quadraticCurveTo(14.5, -15, 11.5, -9);
+      ctx.quadraticCurveTo(0, -2.5, -10, -4.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Kepala rendah menikmati geliat
+      const headX = -14.2;
+      const headY = -10.4;
+      ctx.beginPath();
+      ctx.arc(headX, headY, 7.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(headX - 5.5, headY - 2.6);
+      ctx.lineTo(headX - 6.6, headY - 11.4);
+      ctx.lineTo(headX - 0.8, headY - 6.6);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(headX + 5.6, headY - 2.6);
+      ctx.lineTo(headX + 7.2, headY - 11.2);
+      ctx.lineTo(headX + 1.2, headY - 6.6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Mata senang (^ ^)
+      ctx.strokeStyle = "#f4cf7a";
+      ctx.lineWidth = 1.35;
+      [-2.8, 2.2].forEach((ox) => {
+        ctx.beginPath();
+        ctx.arc(headX + ox, headY + 0.6, 1.8, Math.PI, 0);
         ctx.stroke();
       });
     } else {
-      [-3.4, 3.4].forEach((ox) => {
+      // Pose duduk / berteduh di dermaga
+      const tuck = mode === "shelter" ? 2.1 : 0;
+      const bob = isHappy && !reducedMotion ? Math.sin(sceneClockSec * 14) * 1.4 : 0;
+      const tailWag = Math.sin(catState.tailPhase) * (isHappy ? 9 : 4.5);
+
+      // Ekor melengkung halus
+      ctx.strokeStyle = catBodyColor;
+      ctx.lineWidth = 4.1;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(9, -5);
+      ctx.quadraticCurveTo(25.5, -7 + tailWag * 0.35, 22 + tailWag * 0.45, -22 + tuck);
+      ctx.stroke();
+
+      // Badan duduk
+      ctx.fillStyle = catBodyColor;
+      ctx.beginPath();
+      ctx.ellipse(1, -12 + tuck * 0.45 + bob * 0.4, 11.4, 12.8 - tuck * 0.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Kepala
+      const headX = -2;
+      const headY = -27 + tuck + bob;
+      ctx.beginPath();
+      ctx.arc(headX, headY, 9.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Telinga kiri & kanan (dengan kedutan ringan)
+      ctx.beginPath();
+      ctx.moveTo(headX - 8.4, headY - 3);
+      ctx.lineTo(headX - 10.4 - earTwitch * 0.4, headY - 14.4 + earTwitch);
+      ctx.lineTo(headX - 1.5, headY - 8.4);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(headX + 8.4, headY - 3);
+      ctx.lineTo(headX + 10.4, headY - 14.4);
+      ctx.lineTo(headX + 1.5, headY - 8.4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Mata mengikuti pointer (terkoreksi arah hadap) + kedipan / senang
+      const headWorldX = cx + headX * dir * sc;
+      const headWorldY = py - 1 + headY * sc;
+      const lookDx = clamp(((pointer.x - headWorldX) * dir) / 260, -1.4, 1.4);
+      const lookDy = clamp((pointer.y - headWorldY) / 260, -1, 1);
+
+      ctx.strokeStyle = "#f4cf7a";
+      ctx.fillStyle = "#f4cf7a";
+      ctx.lineWidth = 1.4;
+      if (isHappy) {
+        [-3.4, 3.4].forEach((ox) => {
+          ctx.beginPath();
+          ctx.arc(headX + ox, headY + 0.5, 2.1, Math.PI, 0);
+          ctx.stroke();
+        });
+      } else if (blinking) {
+        [-3.4, 3.4].forEach((ox) => {
+          ctx.beginPath();
+          ctx.moveTo(headX + (ox - 1.8), headY);
+          ctx.lineTo(headX + (ox + 1.8), headY);
+          ctx.stroke();
+        });
+      } else {
+        [-3.4, 3.4].forEach((ox) => {
+          ctx.beginPath();
+          ctx.arc(headX + ox + lookDx, headY + lookDy, 1.65, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+    }
+
+    ctx.restore();
+
+    // Partikel kucing (hati, zzz tidur, dan bara api unggun)
+    for (const pt of catParticles) {
+      const p = pt.life / pt.maxLife;
+      const fade = p < 0.16 ? p / 0.16 : 1 - (p - 0.16) / 0.84;
+      const alpha = clamp(fade, 0, 1);
+      if (pt.type === "heart") {
+        ctx.fillStyle = pt.warmGold
+          ? `rgba(247, 212, 134, ${(alpha * 0.92).toFixed(3)})`
+          : `rgba(246, 173, 166, ${(alpha * 0.92).toFixed(3)})`;
+        drawHeartShape(pt.x, pt.y, pt.size * (0.85 + p * 0.3));
+      } else if (pt.type === "zzz") {
+        ctx.fillStyle = `rgba(246, 239, 226, ${(alpha * 0.72).toFixed(3)})`;
+        ctx.font = `italic 600 ${Math.round(pt.size * (0.85 + p * 0.3))}px "Cormorant Garamond", Georgia, serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("z", pt.x, pt.y);
+      } else if (pt.type === "ember") {
+        ctx.fillStyle = pt.warmGold
+          ? `rgba(255, 216, 132, ${(alpha * 0.85).toFixed(3)})`
+          : `rgba(255, 146, 72, ${(alpha * 0.85).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(headX + ox * sc + lookDx, headY + lookDy, 1.65 * sc, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, pt.size * (1 - p * 0.35), 0, Math.PI * 2);
         ctx.fill();
-      });
+      }
     }
 
     // Gelembung sapaan singkat di atas kucing
@@ -2845,13 +3897,13 @@
       const bw = tw + 20;
       const bh = 26;
       const bx = clamp(cx - bw / 2, 12, viewW - bw - 12);
-      const by = cy - 46 * sc;
+      const bubbleOffset = mode === "sleep" ? 42 : mode === "stretch" ? 46 : 66;
+      const by = py - bubbleOffset * sc;
 
-      ctx.fillStyle = "rgba(10, 22, 27, 0.78)";
+      ctx.fillStyle = "rgba(10, 22, 27, 0.8)";
       ctx.strokeStyle = "rgba(226, 194, 120, 0.55)";
       ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(bx, by, bw, bh, 13);
+      fillRoundRectSafe(bx, by, bw, bh, 13);
       ctx.fill();
       ctx.stroke();
 
@@ -2861,6 +3913,145 @@
       ctx.fillText(catState.bubbleText, bx + bw / 2, by + bh / 2 + 0.5);
     }
     ctx.restore();
+  }
+
+  function updateCatBehavior(dt, s) {
+    const sc = catGeom.scale || 1;
+    const isHappy = sceneClockSec < catState.happyUntil;
+    const shouldShelter = s.rainIntensity > 0.25 || s.isStorm;
+    const fireWarm = clamp(ambientMixer.fire || 0, 0, 1) > 0.05;
+    const idleSec = sceneClockSec - catState.lastInteractAt;
+    const shouldSleep = !isHappy && !catState.userCalledTarget && (isZen || (s.isNight && !s.isStorm && idleSec > 20));
+
+    // Ekor, kedipan, napas tidur, dan kedutan telinga
+    catState.tailPhase += dt * (isHappy ? 5.4 : catState.mode === "sleep" ? 0.5 : 1.9);
+    catState.sleepPhase += dt * 1.45;
+    if (sceneClockSec >= catState.nextBlinkAt) {
+      catState.blinkUntil = sceneClockSec + 0.14;
+      catState.nextBlinkAt = sceneClockSec + 3 + Math.random() * 4;
+    }
+    if (sceneClockSec >= catState.nextEarTwitchAt) {
+      catState.earTwitchUntil = sceneClockSec + 0.22;
+      catState.nextEarTwitchAt = sceneClockSec + 4.5 + Math.random() * 6;
+    }
+
+    // Bara api unggun naik perlahan bila kanal Api Unggun aktif
+    if (fireWarm && sceneClockSec >= catState.nextEmberAt) {
+      spawnFireEmber(catGeom.fireX, catGeom.pierY - 7 * sc);
+      catState.nextEmberAt = sceneClockSec + Math.max(0.18, 0.55 - ambientMixer.fire * 0.34);
+    }
+
+    // Prioritas 1: Saat hujan/badai, arahkan kucing berjalan berteduh di bawah kanopi dermaga
+    const shelterSpot = clamp(catGeom.shelterX - 10 * sc, catGeom.catMinX, catGeom.catMaxX);
+    if (shouldShelter && !catState.userCalledTarget && !isHappy) {
+      if (Math.abs(catState.x - shelterSpot) > 6 * sc) {
+        catState.targetX = shelterSpot;
+        catState.facing = shelterSpot >= catState.x ? 1 : -1;
+        catState.mode = "walk";
+      }
+    }
+
+    if (catState.mode === "walk") {
+      // Selesaikan perjalanan ke targetX
+      const diff = catState.targetX - catState.x;
+      const speed = (shouldShelter ? 58 : 42) * sc;
+      if (Math.abs(diff) <= speed * dt + 1) {
+        catState.x = catState.targetX;
+        const wasCalled = catState.userCalledTarget;
+        catState.userCalledTarget = false;
+        if (shouldShelter && Math.abs(catState.x - catGeom.shelterX) < 28 * sc) {
+          catState.mode = isZen ? "sleep" : "shelter";
+          catState.facing = -1;
+        } else if (wasCalled) {
+          catState.mode = "sit";
+          catState.facing = -1;
+          catState.happyUntil = Math.max(catState.happyUntil, sceneClockSec + 1.4);
+          spawnCatHeart(catState.x, catGeom.pierY - 34 * sc, 1);
+        } else {
+          catState.mode = shouldSleep ? "sleep" : "sit";
+          if (fireWarm && Math.abs(catState.x - catGeom.fireX) < 52 * sc) {
+            catState.facing = catGeom.fireX < catState.x ? -1 : 1;
+          }
+        }
+        catState.nextDecisionAt = sceneClockSec + 6 + Math.random() * 7;
+      } else {
+        catState.facing = diff >= 0 ? 1 : -1;
+        catState.x += Math.sign(diff) * speed * dt;
+        catState.walkPhase += dt * (shouldShelter ? 11 : 8.5);
+      }
+    } else if (shouldShelter && !catState.userCalledTarget && !isHappy && Math.abs(catState.x - shelterSpot) <= 6 * sc) {
+      if (isZen) {
+        if (catState.mode !== "sleep") {
+          catState.mode = "sleep";
+          catState.nextZzzAt = sceneClockSec + 1.4;
+        }
+        catState.facing = -1;
+        if (sceneClockSec >= catState.nextZzzAt) {
+          spawnCatZzz(catState.x - 8 * sc, catGeom.pierY - 22 * sc);
+          catState.nextZzzAt = sceneClockSec + 2.1 + Math.random() * 0.9;
+        }
+      } else {
+        catState.mode = "shelter";
+        catState.facing = -1;
+      }
+    } else if (catState.mode === "stretch") {
+      if (sceneClockSec >= catState.stretchUntil) {
+        catState.mode = shouldShelter ? "shelter" : "sit";
+        catState.nextDecisionAt = sceneClockSec + 5 + Math.random() * 6;
+      }
+    } else if (shouldSleep) {
+      if (catState.mode !== "sleep") {
+        catState.mode = "sleep";
+        catState.nextZzzAt = sceneClockSec + 1.4;
+      }
+      if (sceneClockSec >= catState.nextZzzAt) {
+        spawnCatZzz(catState.x + (catState.facing === 1 ? 8 : -8) * sc, catGeom.pierY - 22 * sc);
+        catState.nextZzzAt = sceneClockSec + 2.1 + Math.random() * 0.9;
+      }
+    } else {
+      // Mode sadar & tenang (sit / shelter -> selesai hujan)
+      if (catState.mode === "sleep" || (catState.mode === "shelter" && !shouldShelter)) {
+        catState.mode = "stretch";
+        catState.stretchUntil = sceneClockSec + 1.45;
+        catState.nextDecisionAt = sceneClockSec + 6 + Math.random() * 5;
+      } else if (!isHappy && sceneClockSec >= catState.nextDecisionAt) {
+        const span = catGeom.catMaxX - catGeom.catMinX;
+        const roll = Math.random();
+        if (span > 32 * sc && roll < 0.62) {
+          let nextX = catGeom.catMinX + Math.random() * span;
+          if (fireWarm && Math.random() < 0.55) {
+            nextX = clamp(catGeom.fireX + 28 * sc, catGeom.catMinX, catGeom.catMaxX);
+          }
+          if (Math.abs(nextX - catState.x) > 18 * sc) {
+            catState.targetX = nextX;
+            catState.facing = nextX >= catState.x ? 1 : -1;
+            catState.mode = "walk";
+          } else {
+            catState.mode = "stretch";
+            catState.stretchUntil = sceneClockSec + 1.4;
+          }
+        } else if (roll < 0.82) {
+          catState.mode = "stretch";
+          catState.stretchUntil = sceneClockSec + 1.4;
+        } else {
+          catState.facing = catState.facing === -1 && Math.random() < 0.35 ? 1 : -1;
+        }
+        catState.nextDecisionAt = sceneClockSec + 7 + Math.random() * 8;
+      }
+    }
+
+    // Sinkronkan koordinat hit-test & rendering kucing
+    catGeom.x = catState.x;
+    catGeom.y = catGeom.pierY - (catState.mode === "sleep" ? 13 : 22) * sc;
+
+    // Update partikel kucing (hati, zzz, bara)
+    for (let i = catParticles.length - 1; i >= 0; i--) {
+      const pt = catParticles[i];
+      pt.life += dt;
+      pt.x += (pt.vx + Math.sin(sceneClockSec * 3.1 + pt.swayPhase) * 9) * dt;
+      pt.y += pt.vy * dt;
+      if (pt.life >= pt.maxLife) catParticles.splice(i, 1);
+    }
   }
 
   function drawFirefliesAndParticles(s) {
@@ -2920,6 +4111,7 @@
       if (sceneClockSec >= nextLightningAt) {
         lightningAlpha = 0.85;
         nextLightningAt = sceneClockSec + 4.5 + Math.random() * 6.5;
+        catState.earTwitchUntil = sceneClockSec + 0.35;
         playThunderRumble();
       }
       lightningAlpha = Math.max(0, lightningAlpha - dt * 2.8);
@@ -2927,12 +4119,8 @@
       lightningAlpha = 0;
     }
 
-    // Ekor & kedipan kucing
-    catState.tailPhase += dt * (sceneClockSec < catState.happyUntil ? 5.2 : 1.9);
-    if (sceneClockSec >= catState.nextBlinkAt) {
-      catState.blinkUntil = sceneClockSec + 0.14;
-      catState.nextBlinkAt = sceneClockSec + 3 + Math.random() * 4;
-    }
+    // Perilaku & animasi kucing siluet interaktif
+    updateCatBehavior(dt, s);
 
     // Gerak awan
     const cloudDrift = 1 + s.windFactor * 2.2 + Math.abs(pointer.windBoost) * 1.4;
@@ -3084,8 +4272,18 @@
   /* ---------------- Hit Testing & Event Interaksi ---------------- */
 
   function isOverCat(x, y) {
-    const hitR = 36 * catGeom.scale;
+    const hitR = 38 * catGeom.scale;
     return Math.hypot(x - catGeom.x, y - catGeom.y) <= hitR;
+  }
+
+  function isOverPier(x, y) {
+    const sc = catGeom.scale || 1;
+    return (
+      x >= catGeom.pierLeft - 6 * sc &&
+      x <= catGeom.pierRight &&
+      y >= catGeom.pierY - 28 * sc &&
+      y <= catGeom.pierY + 22 * sc
+    );
   }
 
   function isOverSun(x, y) {
@@ -3106,9 +4304,15 @@
     pointer.lastY = y;
     pointer.active = true;
     pointer.down = true;
+    catState.strokeAccum = 0;
 
     if (isOverCat(x, y)) {
       petCat();
+      return;
+    }
+
+    if (isOverPier(x, y)) {
+      callCatToPier(x);
       return;
     }
 
@@ -3165,10 +4369,17 @@
     pointer.y = y;
     pointer.active = true;
 
-    const overInteractive = isOverCat(x, y) || isOverSun(x, y) || isOverMoon(x, y);
+    const overInteractive =
+      isOverCat(x, y) || isOverPier(x, y) || isOverSun(x, y) || isOverMoon(x, y);
     canvas.style.cursor = overInteractive ? "pointer" : "crosshair";
 
     if (!pointer.down) return;
+
+    const dist = Math.hypot(dx, dy);
+    if (isOverCat(x, y)) {
+      strokeCat(x, y, dist);
+      return;
+    }
 
     const now = performance.now();
     pointer.windBoost = clamp(pointer.windBoost + dx * 0.015, -1.6, 1.6);
@@ -3187,7 +4398,6 @@
     }
 
     // Usapan cepat di langit memicu bintang jatuh mengikuti arah gerakan
-    const dist = Math.hypot(dx, dy);
     if (dist > 28 && y < waterY * 0.65 && now - pointer.lastSwipeStarAt > 600) {
       pointer.lastSwipeStarAt = now;
       const speed = Math.max(260, Math.min(540, dist * 14));
@@ -3198,6 +4408,7 @@
 
   function releasePointer() {
     pointer.down = false;
+    catState.strokeAccum = 0;
   }
 
   window.addEventListener("pointerup", releasePointer);
@@ -3242,6 +4453,24 @@
       updateSoundUI();
     });
   }
+
+  if (mixRainSlider) {
+    mixRainSlider.addEventListener("input", (e) => setAmbientChannel("rain", e.target.value));
+  }
+  if (mixWindSlider) {
+    mixWindSlider.addEventListener("input", (e) => setAmbientChannel("wind", e.target.value));
+  }
+  if (mixCricketsSlider) {
+    mixCricketsSlider.addEventListener("input", (e) => setAmbientChannel("crickets", e.target.value));
+  }
+  if (mixFireSlider) {
+    mixFireSlider.addEventListener("input", (e) => setAmbientChannel("fire", e.target.value));
+  }
+  ambientPresetBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyAmbientPreset(btn.dataset.ambientPreset);
+    });
+  });
 
   if (locQuickToggle) {
     locQuickToggle.addEventListener("click", () => {
@@ -3358,7 +4587,612 @@
       envDrawer.hidden = true;
       drawerToggleBtn.setAttribute("aria-expanded", "false");
     }
+    if (open && musicSearchPanel && !musicSearchPanel.hidden) {
+      setMusicSearchOpen(false);
+    }
     renderPomodoroUI();
+  }
+
+  /* ---------------- Cari Lagu (YouTube + Katalog Lokal) ---------------- */
+
+  function setSearchStatus(msg, isError = false) {
+    if (!ytSearchStatus) return;
+    ytSearchStatus.textContent = msg;
+    ytSearchStatus.classList.toggle("is-error", Boolean(isError));
+  }
+
+  function syncMusicOverrideUI() {
+    const hasManual = Boolean(ytState.active || manualCatalogTrackId);
+    if (musicAutoBtn) musicAutoBtn.hidden = !hasManual;
+    if (musicSearchToggleBtn) {
+      musicSearchToggleBtn.classList.toggle("has-override", hasManual);
+    }
+  }
+
+  function updateYouTubeMiniUI() {
+    if (ytMiniCard) {
+      ytMiniCard.hidden = !ytState.active;
+    }
+    if (ytState.active && ytState.track) {
+      if (ytMiniTitle) ytMiniTitle.textContent = ytState.track.title || "Lagu YouTube";
+      if (ytMiniChannel) ytMiniChannel.textContent = ytState.track.channel || "YouTube";
+      if (ytMiniBadge) ytMiniBadge.textContent = ytState.playing ? "YouTube · Putar" : "YouTube · Jeda";
+      if (ytPlayPauseBtn) ytPlayPauseBtn.textContent = ytState.playing ? "Jeda" : "Putar";
+    }
+    syncMusicOverrideUI();
+    updateNowPlayingUI();
+  }
+
+  function setMusicSearchOpen(open) {
+    if (!musicSearchPanel || !musicSearchToggleBtn) return;
+    const nextOpen = Boolean(open);
+    musicSearchPanel.hidden = !nextOpen;
+    musicSearchToggleBtn.setAttribute("aria-expanded", String(nextOpen));
+    if (nextOpen) {
+      if (pomoPanel && !pomoPanel.hidden) setPomoPanelOpen(false);
+      if (envDrawer && !envDrawer.hidden) {
+        envDrawer.hidden = true;
+        drawerToggleBtn.setAttribute("aria-expanded", "false");
+      }
+      renderLocalSearchMatches(ytSearchInput ? ytSearchInput.value : "");
+      if (ytSearchInput) {
+        setTimeout(() => {
+          if (musicSearchPanel && !musicSearchPanel.hidden) ytSearchInput.focus();
+        }, 40);
+      }
+    }
+  }
+
+  function extractYouTubeVideoId(raw) {
+    const text = String(raw || "").trim();
+    if (!text) return null;
+    try {
+      const parsed = new URL(text);
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      if (host === "youtu.be") {
+        const seg = parsed.pathname.split("/").filter(Boolean)[0] || "";
+        return /^[a-zA-Z0-9_-]{11}$/.test(seg) ? seg : null;
+      }
+      if (host === "youtube.com" || host === "m.youtube.com" || host === "music.youtube.com") {
+        const vParam = parsed.searchParams.get("v");
+        if (vParam && /^[a-zA-Z0-9_-]{11}$/.test(vParam)) return vParam;
+        const parts = parsed.pathname.split("/").filter(Boolean);
+        if (parts.length >= 2 && ["embed", "shorts", "live", "v"].includes(parts[0])) {
+          return /^[a-zA-Z0-9_-]{11}$/.test(parts[1]) ? parts[1] : null;
+        }
+      }
+    } catch {
+      // Bukan URL valid — perlakukan sebagai kata kunci pencarian biasa
+    }
+    return null;
+  }
+
+  function loadYouTubeIframeAPI() {
+    if (window.YT && typeof window.YT.Player === "function") {
+      return Promise.resolve(window.YT);
+    }
+    if (ytState.apiPromise) return ytState.apiPromise;
+
+    ytState.apiPromise = new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          ytState.apiPromise = null;
+          reject(new Error("YouTube player timeout"));
+        }
+      }, 12000);
+
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        if (typeof prevReady === "function") {
+          try {
+            prevReady();
+          } catch {
+            // Abaikan error callback sebelumnya
+          }
+        }
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(window.YT);
+        }
+      };
+
+      const existing = document.querySelector('script[src*="youtube.com/iframe_api"]');
+      if (!existing) {
+        const script = document.createElement("script");
+        script.src = "https://www.youtube.com/iframe_api";
+        script.async = true;
+        script.onerror = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            ytState.apiPromise = null;
+            reject(new Error("Gagal memuat YouTube IFrame API"));
+          }
+        };
+        document.head.appendChild(script);
+      }
+    });
+
+    return ytState.apiPromise;
+  }
+
+  function refreshYouTubeMetadataFromPlayer() {
+    if (!ytState.active || !ytState.track || !ytState.player) return;
+    try {
+      if (typeof ytState.player.getVideoData === "function") {
+        const vd = ytState.player.getVideoData();
+        if (vd && vd.title && ytState.track.isDirectLink) {
+          ytState.track.title = vd.title;
+          if (vd.author) ytState.track.channel = vd.author;
+          ytState.track.isDirectLink = false;
+          updateYouTubeMiniUI();
+        }
+      }
+    } catch {
+      // Abaikan bila metadata belum tersedia
+    }
+  }
+
+  function stopLocalDecksForYouTube() {
+    clearLoopGap();
+    abortActivePrefetch();
+    manualCatalogTrackId = null;
+    if (!deckA.el.paused) fadeDeckOut(deckA, 1.0, true);
+    if (!deckB.el.paused) fadeDeckOut(deckB, 1.0, true);
+  }
+
+  function returnToAutomaticMusic(fromEnded = false) {
+    const wasYt = ytState.active;
+    const wasManualLocal = Boolean(manualCatalogTrackId);
+    ytState.active = false;
+    ytState.playing = false;
+    ytState.track = null;
+    manualCatalogTrackId = null;
+
+    if (ytState.player && ytState.ready) {
+      try {
+        if (typeof ytState.player.stopVideo === "function") {
+          ytState.player.stopVideo();
+        }
+      } catch {
+        // Abaikan bila iframe sedang dibersihkan
+      }
+    }
+
+    updateYouTubeMiniUI();
+    renderLocalSearchMatches(ytSearchInput ? ytSearchInput.value : "");
+    renderYouTubeResults(ytState.lastResults);
+
+    if (soundEnabled && (wasYt || wasManualLocal)) {
+      if (wasManualLocal && !activeDeck.el.paused) {
+        const outgoing = activeDeck;
+        const standby = activeDeck === deckA ? deckB : deckA;
+        fadeDeckOut(outgoing, 1.4, true);
+        activeDeck = standby;
+      }
+      syncMusicSchedule(true);
+    }
+
+    if (fromEnded) {
+      announce("Lagu YouTube selesai. Kembali ke musik jadwal otomatis.");
+    } else if (wasYt || wasManualLocal) {
+      announce("Kembali ke musik jadwal otomatis.");
+    }
+  }
+
+  function playManualCatalogTrack(track) {
+    if (!track) return;
+    if (ytState.active) {
+      ytState.active = false;
+      ytState.playing = false;
+      ytState.track = null;
+      if (ytState.player && ytState.ready) {
+        try {
+          if (typeof ytState.player.stopVideo === "function") ytState.player.stopVideo();
+        } catch {
+          // Abaikan
+        }
+      }
+    }
+    if (!soundEnabled) {
+      setSoundEnabled(true);
+    } else {
+      ensureAudio();
+    }
+
+    manualCatalogTrackId = track.id;
+    const outgoing = activeDeck;
+    const standby = activeDeck === deckA ? deckB : deckA;
+    if (!outgoing.el.paused) {
+      fadeDeckOut(outgoing, 1.4, true);
+      activeDeck = standby;
+    }
+    startDeckWithTrack(activeDeck, track, 1.8);
+    updateYouTubeMiniUI();
+    renderLocalSearchMatches(ytSearchInput ? ytSearchInput.value : "");
+    renderYouTubeResults(ytState.lastResults);
+    setSearchStatus(`Memutar dari katalog Piscok: ${track.title}`);
+    announce(`Memutar ${track.title}`);
+  }
+
+  function playYouTubeTrack(item) {
+    if (!item || !item.videoId) return;
+    stopLocalDecksForYouTube();
+
+    ytState.active = true;
+    ytState.playing = true;
+    ytState.track = {
+      videoId: item.videoId,
+      title: item.title || `Lagu YouTube (${item.videoId})`,
+      channel: item.channel || "YouTube",
+      thumbnail: item.thumbnail || `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`,
+      isDirectLink: Boolean(item.isDirectLink),
+    };
+
+    if (!soundEnabled) {
+      if (userVolume <= 0) userVolume = lastNonZeroVolume > 0 ? lastNonZeroVolume : 0.8;
+      soundEnabled = true;
+      ensureAudio();
+      applyUserVolume(true);
+      syncAudioAmbience();
+      updateSoundUI();
+    }
+
+    updateYouTubeMiniUI();
+    renderLocalSearchMatches(ytSearchInput ? ytSearchInput.value : "");
+    renderYouTubeResults(ytState.lastResults);
+    setSearchStatus(`Memutar dari YouTube: ${ytState.track.title}`);
+    announce(`Memutar ${ytState.track.title} dari YouTube.`);
+
+    if (!ytPlayerMount) return;
+
+    if (ytState.player && ytState.ready) {
+      try {
+        ytState.player.loadVideoById(item.videoId);
+        syncYouTubeVolume();
+        return;
+      } catch {
+        ytState.player = null;
+        ytState.ready = false;
+      }
+    }
+
+    loadYouTubeIframeAPI()
+      .then((YT) => {
+        if (!ytState.active || !ytState.track || !ytPlayerMount) return;
+        const playerVars = {
+          autoplay: 1,
+          controls: 1,
+          rel: 0,
+          modestbranding: 1,
+          playsinline: 1,
+        };
+        if (window.location && /^https?:$/i.test(window.location.protocol)) {
+          playerVars.origin = window.location.origin;
+        }
+        ytState.ready = false;
+        ytState.player = new YT.Player(ytPlayerMount, {
+          host: "https://www.youtube-nocookie.com",
+          videoId: ytState.track.videoId,
+          playerVars,
+          events: {
+            onReady: () => {
+              ytState.ready = true;
+              syncYouTubeVolume();
+              refreshYouTubeMetadataFromPlayer();
+              if (soundEnabled && ytState.active && ytState.player && typeof ytState.player.playVideo === "function") {
+                try {
+                  ytState.player.playVideo();
+                } catch {
+                  // Browser mobile bisa meminta tap langsung pada mini-player
+                }
+              }
+            },
+            onStateChange: (ev) => {
+              const st = ev && ev.data;
+              if (st === 1) {
+                ytState.playing = true;
+                syncYouTubeVolume();
+                refreshYouTubeMetadataFromPlayer();
+                updateYouTubeMiniUI();
+              } else if (st === 2) {
+                ytState.playing = false;
+                updateYouTubeMiniUI();
+              } else if (st === 0) {
+                returnToAutomaticMusic(true);
+              }
+            },
+            onError: () => {
+              ytState.playing = false;
+              updateYouTubeMiniUI();
+              setSearchStatus(
+                "Video ini tidak mengizinkan pemutaran embed. Pilih hasil lain dari daftar.",
+                true
+              );
+            },
+          },
+        });
+      })
+      .catch(() => {
+        ytState.playing = false;
+        updateYouTubeMiniUI();
+        setSearchStatus(
+          "Pemutar YouTube gagal dimuat (cek koneksi atau ad-blocker). Klik Otomatis untuk kembali ke lagu lokal.",
+          true
+        );
+      });
+  }
+
+  function toggleYouTubePlayPause() {
+    if (!ytState.active || !ytState.player || !ytState.ready) return;
+    try {
+      if (ytState.playing) {
+        if (typeof ytState.player.pauseVideo === "function") ytState.player.pauseVideo();
+        ytState.playing = false;
+      } else {
+        if (!soundEnabled) setSoundEnabled(true);
+        syncYouTubeVolume();
+        if (typeof ytState.player.playVideo === "function") ytState.player.playVideo();
+        ytState.playing = true;
+      }
+      updateYouTubeMiniUI();
+    } catch {
+      // Abaikan bila player belum siap
+    }
+  }
+
+  function readCachedYouTubeSearch(normQ) {
+    if (ytState.memCache.has(normQ)) {
+      return ytState.memCache.get(normQ);
+    }
+    try {
+      const raw = sessionStorage.getItem(`${YT_CACHE_PREFIX}${normQ}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        ytState.memCache.set(normQ, parsed);
+        return parsed;
+      }
+    } catch {
+      // Abaikan jika sessionStorage tidak tersedia
+    }
+    return null;
+  }
+
+  function writeCachedYouTubeSearch(normQ, items) {
+    ytState.memCache.set(normQ, items);
+    try {
+      sessionStorage.setItem(`${YT_CACHE_PREFIX}${normQ}`, JSON.stringify(items));
+    } catch {
+      // Abaikan jika kuota sessionStorage penuh
+    }
+  }
+
+  function renderLocalSearchMatches(queryRaw) {
+    if (!localSearchSection || !localSearchResults) return;
+    const q = String(queryRaw || "").trim().toLowerCase();
+    const matches = q
+      ? trackCatalog.filter((t) => {
+          const hay = `${t.title} ${t.id} ${(t.moods || []).join(" ")}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : trackCatalog.slice(0, 6);
+
+    localSearchResults.textContent = "";
+    if (!matches.length) {
+      localSearchSection.hidden = true;
+      return;
+    }
+
+    localSearchSection.hidden = false;
+    matches.slice(0, 6).forEach((track) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "music-result-btn";
+      const isPlayingThis = Boolean(
+        !ytState.active && activeDeck && !activeDeck.el.paused && activeDeck.trackId === track.id
+      );
+      if (isPlayingThis) btn.classList.add("is-playing");
+
+      const thumb = document.createElement("span");
+      thumb.className = "music-result-thumb music-result-thumb--local";
+      thumb.setAttribute("aria-hidden", "true");
+      thumb.textContent = "♪";
+
+      const info = document.createElement("span");
+      info.className = "music-result-info";
+      const titleEl = document.createElement("span");
+      titleEl.className = "music-result-title";
+      titleEl.textContent = track.title;
+      const subEl = document.createElement("span");
+      subEl.className = "music-result-sub";
+      subEl.textContent = `Katalog · ${(track.moods || []).join(", ")}`;
+      info.appendChild(titleEl);
+      info.appendChild(subEl);
+
+      const action = document.createElement("span");
+      action.className = "music-result-play";
+      action.textContent = isPlayingThis ? "Diputar" : "Putar";
+
+      btn.appendChild(thumb);
+      btn.appendChild(info);
+      btn.appendChild(action);
+      btn.addEventListener("click", () => playManualCatalogTrack(track));
+      li.appendChild(btn);
+      localSearchResults.appendChild(li);
+    });
+  }
+
+  function renderYouTubeResults(items) {
+    if (!ytSearchSection || !ytSearchResults) return;
+    ytSearchResults.textContent = "";
+    if (!Array.isArray(items) || !items.length) {
+      ytSearchSection.hidden = true;
+      return;
+    }
+
+    ytSearchSection.hidden = false;
+    items.forEach((item) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "music-result-btn";
+      const isPlayingThis = Boolean(ytState.active && ytState.track && ytState.track.videoId === item.videoId);
+      if (isPlayingThis) btn.classList.add("is-playing");
+
+      const img = document.createElement("img");
+      img.className = "music-result-thumb";
+      img.src = item.thumbnail;
+      img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
+
+      const info = document.createElement("span");
+      info.className = "music-result-info";
+      const titleEl = document.createElement("span");
+      titleEl.className = "music-result-title";
+      titleEl.textContent = item.title;
+      const subEl = document.createElement("span");
+      subEl.className = "music-result-sub";
+      subEl.textContent = item.channel;
+      info.appendChild(titleEl);
+      info.appendChild(subEl);
+
+      const action = document.createElement("span");
+      action.className = "music-result-play";
+      action.textContent = isPlayingThis ? "Diputar" : "Putar";
+
+      btn.appendChild(img);
+      btn.appendChild(info);
+      btn.appendChild(action);
+      btn.addEventListener("click", () => playYouTubeTrack(item));
+      li.appendChild(btn);
+      ytSearchResults.appendChild(li);
+    });
+  }
+
+  async function runYouTubeSearch(rawInput) {
+    const query = String(rawInput || "").trim();
+    if (!query) {
+      setSearchStatus("Ketik judul lagu/artis atau tempel link YouTube.");
+      return;
+    }
+
+    // Jika user menempel link YouTube langsung -> putar langsung (0 kuota Search API!)
+    const directId = extractYouTubeVideoId(query);
+    if (directId) {
+      playYouTubeTrack({
+        videoId: directId,
+        title: `Lagu YouTube (${directId})`,
+        channel: "Link langsung YouTube",
+        thumbnail: `https://i.ytimg.com/vi/${directId}/mqdefault.jpg`,
+        isDirectLink: true,
+      });
+      return;
+    }
+
+    if (query.length < 2) {
+      setSearchStatus("Masukkan minimal 2 huruf untuk mencari di YouTube.", true);
+      return;
+    }
+
+    const normQ = query.replace(/\s+/g, " ").toLowerCase();
+    const cachedItems = readCachedYouTubeSearch(normQ);
+    if (cachedItems) {
+      ytState.lastResults = cachedItems;
+      renderYouTubeResults(cachedItems);
+      setSearchStatus(`Menampilkan ${cachedItems.length} hasil YouTube (cache sesi).`);
+      return;
+    }
+
+    if (ytState.searchAbort) {
+      try {
+        ytState.searchAbort.abort();
+      } catch {
+        // Abaikan
+      }
+      ytState.searchAbort = null;
+    }
+
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    ytState.searchAbort = ctrl;
+    if (ytSearchSubmitBtn) ytSearchSubmitBtn.disabled = true;
+    setSearchStatus(`Mencari "${query}" di YouTube…`);
+
+    try {
+      const searchUrl = `${YT_SEARCH_ENDPOINT}?q=${encodeURIComponent(query)}&limit=6`;
+      const res = await fetch(searchUrl, ctrl ? { signal: ctrl.signal } : {});
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok || !data || !data.ok) {
+        const errMsg =
+          (data && data.error) ||
+          "Pencarian YouTube sedang tidak tersedia. Kamu tetap bisa menempel link YouTube langsung.";
+        setSearchStatus(errMsg, true);
+        return;
+      }
+
+      const items = Array.isArray(data.items) ? data.items : [];
+      ytState.lastResults = items;
+      renderYouTubeResults(items);
+      if (items.length) {
+        writeCachedYouTubeSearch(normQ, items);
+        setSearchStatus(
+          data.cached
+            ? `Menampilkan ${items.length} hasil YouTube (cache server).`
+            : `Menampilkan ${items.length} hasil YouTube.`
+        );
+      } else {
+        setSearchStatus(`Tidak ada hasil YouTube yang bisa diputar untuk "${query}".`);
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      setSearchStatus(
+        "Gagal menghubungi server pencarian. Cek koneksi internet atau tempel link YouTube langsung.",
+        true
+      );
+    } finally {
+      if (ytState.searchAbort === ctrl) ytState.searchAbort = null;
+      if (ytSearchSubmitBtn) ytSearchSubmitBtn.disabled = false;
+    }
+  }
+
+  if (musicSearchToggleBtn) {
+    musicSearchToggleBtn.addEventListener("click", () => {
+      setMusicSearchOpen(musicSearchPanel ? musicSearchPanel.hidden : false);
+    });
+  }
+  if (musicSearchCloseBtn) {
+    musicSearchCloseBtn.addEventListener("click", () => setMusicSearchOpen(false));
+  }
+  if (musicAutoBtn) {
+    musicAutoBtn.addEventListener("click", () => returnToAutomaticMusic(false));
+  }
+  if (ytReturnAutoBtn) {
+    ytReturnAutoBtn.addEventListener("click", () => returnToAutomaticMusic(false));
+  }
+  if (ytPlayPauseBtn) {
+    ytPlayPauseBtn.addEventListener("click", toggleYouTubePlayPause);
+  }
+  if (ytSearchInput) {
+    ytSearchInput.addEventListener("input", () => {
+      renderLocalSearchMatches(ytSearchInput.value);
+    });
+  }
+  if (ytSearchForm) {
+    ytSearchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      runYouTubeSearch(ytSearchInput ? ytSearchInput.value : "");
+    });
   }
 
   function setPomodoroPhase(nextPhase) {
@@ -3482,6 +5316,24 @@
     if (isZen && pomoPanel && !pomoPanel.hidden) {
       setPomoPanelOpen(false);
     }
+    if (isZen && musicSearchPanel && !musicSearchPanel.hidden) {
+      setMusicSearchOpen(false);
+    }
+    if (isZen) {
+      catState.userCalledTarget = false;
+      catState.happyUntil = 0;
+      const s = activeScene || computeActiveSnapshot();
+      if (!(s.rainIntensity > 0.25 || s.isStorm)) {
+        catState.targetX = catState.x;
+        catState.mode = "sleep";
+        catState.nextZzzAt = sceneClockSec + 1.0;
+      }
+    } else if (catState.mode === "sleep") {
+      catState.lastInteractAt = sceneClockSec;
+      catState.mode = "stretch";
+      catState.stretchUntil = sceneClockSec + 1.35;
+    }
+    if (reducedMotion) renderFrame(0);
   }
 
   zenToggleBtn.addEventListener("click", () => setZenMode(!isZen));
@@ -3494,7 +5346,7 @@
     launchShootingStar(undefined, undefined, undefined, undefined, true);
   });
 
-  catBtn.addEventListener("click", petCat);
+  catBtn.addEventListener("click", () => petCat());
 
   drawerToggleBtn.addEventListener("click", () => {
     const nextOpen = envDrawer.hidden;
@@ -3502,6 +5354,9 @@
     drawerToggleBtn.setAttribute("aria-expanded", String(nextOpen));
     if (nextOpen && pomoPanel && !pomoPanel.hidden) {
       setPomoPanelOpen(false);
+    }
+    if (nextOpen && musicSearchPanel && !musicSearchPanel.hidden) {
+      setMusicSearchOpen(false);
     }
   });
 
@@ -3554,7 +5409,9 @@
         return;
       }
       if (isZen) setZenMode(false);
-      else if (pomoPanel && !pomoPanel.hidden) {
+      else if (musicSearchPanel && !musicSearchPanel.hidden) {
+        setMusicSearchOpen(false);
+      } else if (pomoPanel && !pomoPanel.hidden) {
         setPomoPanelOpen(false);
       } else if (!envDrawer.hidden) {
         envDrawer.hidden = true;
@@ -3781,12 +5638,14 @@
   });
 
   // Inisialisasi awal
+  loadAmbientMixerState();
   applyTrackCatalog(FALLBACK_TRACK_CATALOG);
   updateLayoutGeometry();
   const initialClk = getLocationClock();
   env.simQuarter = initialClk.hours * 4 + Math.floor(initialClk.minutes / 15);
   timeSlider.value = String(env.simQuarter);
   updateSoundUI();
+  updateAmbientMixerUI();
   renderPomodoroUI();
   syncEnvironmentUI();
   if (window.PiscokLogger) {
@@ -3796,13 +5655,19 @@
       const activeTrack =
         activeDeck && !activeDeck.el.paused ? getTrackById(activeDeck.trackId) : null;
       const trackObj = activeTrack || currentScheduledTrack;
+      const trackTitle =
+        ytState.active && ytState.track
+          ? `YT: ${ytState.track.title}`
+          : trackObj
+            ? trackObj.title
+            : "";
       const modeText = isSimulationMode() ? "Simulasi" : "LIVE";
       const soundText = soundEnabled ? `ON ${Math.round(clamp(userVolume, 0, 1) * 100)}%` : "Mati";
       const gateText = locked ? "PIN Terkunci" : "Terbuka";
       return {
         locationPreset: loc ? loc.city : "",
-        mood: selectScheduledMood(snap),
-        track: trackObj ? trackObj.title : "",
+        mood: ytState.active ? "youtube" : selectScheduledMood(snap),
+        track: trackTitle,
         extra: `${gateText} · ${modeText} · Suara ${soundText} · Pomo ${pomo.completedFocusCount}`,
       };
     });

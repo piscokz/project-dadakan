@@ -17,7 +17,7 @@
       crossorigin="anonymous"
     />
     <link rel="prefetch" href="dashboard.html" as="document" />
-    <link rel="stylesheet" href="live.css?v=5" />
+    <link rel="stylesheet" href="live.css?v=7" />
     <script type="speculationrules">
       {
         "prefetch": [
@@ -128,6 +128,110 @@
               <p class="sound-dd-duck" id="soundDuckNote" hidden>
                 Volume sementara 25% &mdash; menunggu konfirmasi Pomodoro.
               </p>
+
+              <div class="sound-dd-divider" aria-hidden="true"></div>
+
+              <div class="ambient-mixer" id="ambientMixer" role="group" aria-label="Mixer suara suasana">
+                <div class="ambient-head">
+                  <span class="sound-dd-label">Mixer Suasana</span>
+                  <div class="ambient-presets" role="group" aria-label="Preset cepat suara suasana">
+                    <button type="button" class="ambient-preset-btn is-active" data-ambient-preset="auto" aria-pressed="true">Auto</button>
+                    <button type="button" class="ambient-preset-btn" data-ambient-preset="cozyRain" aria-pressed="false">Hujan</button>
+                    <button type="button" class="ambient-preset-btn" data-ambient-preset="calmNight" aria-pressed="false">Malam</button>
+                  </div>
+                </div>
+
+                <div class="ambient-list">
+                  <div class="ambient-row">
+                    <div class="ambient-row-head">
+                      <label class="ambient-name" for="mixRainSlider">
+                        <svg class="ambient-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M5 10.5a3 3 0 0 1 .4-5.95 4 4 0 0 1 7.65 1.1A2.4 2.4 0 0 1 13 10.5H5Z" />
+                          <path d="M6.5 13l-1 2.2M9.5 13l-1 2.2M12.5 13l-1 2.2" />
+                        </svg>
+                        <span>Hujan</span>
+                      </label>
+                      <span class="ambient-val is-auto" id="mixRainValue">Auto</span>
+                    </div>
+                    <input
+                      type="range"
+                      class="drawer-slider ambient-slider"
+                      id="mixRainSlider"
+                      min="0"
+                      max="100"
+                      value="0"
+                      aria-label="Atur suara hujan"
+                    />
+                  </div>
+
+                  <div class="ambient-row">
+                    <div class="ambient-row-head">
+                      <label class="ambient-name" for="mixWindSlider">
+                        <svg class="ambient-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M2.5 7h8.2a2 2 0 1 0-1.9-2.6" />
+                          <path d="M2.5 10.5h11a2 2 0 1 1-1.9 2.6" />
+                          <path d="M4.5 14h4.5" />
+                        </svg>
+                        <span>Angin</span>
+                      </label>
+                      <span class="ambient-val is-auto" id="mixWindValue">Auto</span>
+                    </div>
+                    <input
+                      type="range"
+                      class="drawer-slider ambient-slider"
+                      id="mixWindSlider"
+                      min="0"
+                      max="100"
+                      value="20"
+                      aria-label="Atur suara angin"
+                    />
+                  </div>
+
+                  <div class="ambient-row">
+                    <div class="ambient-row-head">
+                      <label class="ambient-name" for="mixCricketsSlider">
+                        <svg class="ambient-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12.8 11.2A5 5 0 0 1 6.8 5.2a5.2 5.2 0 1 0 6 6Z" />
+                          <path d="M12.5 4.2v2.2M11.4 5.3h2.2" />
+                        </svg>
+                        <span>Jangkrik</span>
+                      </label>
+                      <span class="ambient-val" id="mixCricketsValue">0%</span>
+                    </div>
+                    <input
+                      type="range"
+                      class="drawer-slider ambient-slider"
+                      id="mixCricketsSlider"
+                      min="0"
+                      max="100"
+                      value="0"
+                      aria-label="Atur suara jangkrik malam"
+                    />
+                  </div>
+
+                  <div class="ambient-row">
+                    <div class="ambient-row-head">
+                      <label class="ambient-name" for="mixFireSlider">
+                        <svg class="ambient-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M9.4 2.5c.3 2.5-2.6 3.5-2.6 6.2a3.3 3.3 0 0 0 6.5.6c.2-2.2-1.2-3.8-1.9-4.5-.2 1.1-.8 1.6-1.4 1.8.4-1.4.2-2.8-.6-4.1Z" />
+                          <path d="M5 15.2h8" />
+                        </svg>
+                        <span>Api Unggun</span>
+                      </label>
+                      <span class="ambient-val" id="mixFireValue">0%</span>
+                    </div>
+                    <input
+                      type="range"
+                      class="drawer-slider ambient-slider"
+                      id="mixFireSlider"
+                      min="0"
+                      max="100"
+                      value="0"
+                      aria-label="Atur suara api unggun"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -170,7 +274,7 @@
           <span id="nowPlayingText"></span>
         </p>
         <p id="interactHint" class="hero-hint">
-          Ketuk langit untuk nada &amp; cahaya &middot; sentuh air untuk riak &middot; sapa kucing di dermaga
+          Ketuk langit untuk nada &middot; sentuh air untuk riak &middot; elus atau panggil kucing di dermaga
         </p>
       </main>
 
@@ -181,6 +285,60 @@
           <span aria-hidden="true">&middot;</span>
           <time id="pomoMiniTime">25:00</time>
         </button>
+
+        <div id="ytMiniCard" class="yt-mini-card" hidden role="region" aria-label="Pemutar mini YouTube">
+          <div class="yt-frame-wrap">
+            <div id="ytPlayerMount" class="yt-player-mount"></div>
+          </div>
+          <div class="yt-mini-meta">
+            <span class="yt-mini-badge" id="ytMiniBadge">YouTube</span>
+            <strong class="yt-mini-title" id="ytMiniTitle">Memuat lagu…</strong>
+            <span class="yt-mini-channel" id="ytMiniChannel"></span>
+          </div>
+          <div class="yt-mini-actions">
+            <button type="button" class="pomo-btn" id="ytPlayPauseBtn" aria-label="Jeda atau lanjutkan lagu YouTube">Jeda</button>
+            <button type="button" class="pomo-btn pomo-btn--primary" id="ytReturnAutoBtn" aria-label="Kembali ke musik otomatis">Otomatis</button>
+          </div>
+        </div>
+
+        <div class="music-search-panel" id="musicSearchPanel" hidden role="region" aria-label="Cari lagu YouTube dan katalog">
+          <div class="music-search-head">
+            <div class="music-search-title-wrap">
+              <span class="music-search-title">Cari Lagu</span>
+              <span class="music-search-badge">YouTube &middot; Katalog</span>
+            </div>
+            <div class="music-search-head-actions">
+              <button type="button" class="mini-chip" id="musicAutoBtn" hidden>Otomatis</button>
+              <button type="button" class="music-close-btn" id="musicSearchCloseBtn" aria-label="Tutup panel cari lagu">&times;</button>
+            </div>
+          </div>
+
+          <form id="ytSearchForm" class="yt-search-form" autocomplete="off">
+            <input
+              type="search"
+              id="ytSearchInput"
+              class="yt-search-input"
+              placeholder="Cari judul/artis atau tempel link YouTube…"
+              maxlength="120"
+              aria-label="Cari judul lagu, artis, atau tempel link YouTube"
+            />
+            <button type="submit" class="pomo-btn pomo-btn--primary yt-search-submit" id="ytSearchSubmitBtn">Cari</button>
+          </form>
+
+          <p id="ytSearchStatus" class="yt-search-status">
+            Ketik untuk saring katalog lokal, tekan Cari untuk YouTube, atau tempel link YouTube langsung.
+          </p>
+
+          <div id="localSearchSection" class="music-result-section" hidden>
+            <p class="music-result-heading">Katalog Piscok</p>
+            <ul id="localSearchResults" class="music-result-list"></ul>
+          </div>
+
+          <div id="ytSearchSection" class="music-result-section" hidden>
+            <p class="music-result-heading">Hasil YouTube</p>
+            <ul id="ytSearchResults" class="music-result-list"></ul>
+          </div>
+        </div>
 
         <div class="pomo-panel" id="pomoPanel" hidden role="region" aria-label="Pengatur waktu Pomodoro">
           <div class="pomo-head">
@@ -291,6 +449,21 @@
           <button
             type="button"
             class="dock-btn"
+            id="musicSearchToggleBtn"
+            aria-expanded="false"
+            aria-controls="musicSearchPanel"
+          >
+            <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6" />
+              <path d="M15.2 15.2 20 20" />
+              <path d="M10.5 7.8v4.2a1.4 1.4 0 1 1-1-1.34V8.5l2.8-.7" />
+            </svg>
+            <span>Lagu</span>
+          </button>
+
+          <button
+            type="button"
+            class="dock-btn"
             id="pomoToggleBtn"
             aria-expanded="false"
             aria-controls="pomoPanel"
@@ -377,7 +550,7 @@
     </div>
 
     <script defer src="sheets-logger.js?v=5"></script>
-    <script defer src="live.js?v=11"></script>
+    <script defer src="live.js?v=13"></script>
     <script defer src="sw-register.js?v=1"></script>
   </body>
 </html>
