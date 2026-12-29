@@ -382,22 +382,44 @@
   let reverbSendGain = null;
   let reverbConvolver = null;
   let reverbWetGain = null;
+  let echoDelayNode = null;
+  let echoFilterNode = null;
+  let echoFeedbackNode = null;
+  let reverbConnected = false;
+  let reverbDisconnectTimer = null;
   let sfxGain = null;
   let mutePauseTimer = null;
   let musicMasterGain = null;
+  let noiseBuffer = null;
   let noiseSource = null;
+  let noiseStarted = false;
+  let noiseStopTimer = null;
   let rainFilter = null;
   let rainGain = null;
+  let rainConnected = false;
   let windFilter = null;
   let windGain = null;
+  let windConnected = false;
   let rainDetailFilter = null;
   let rainDetailGain = null;
+  let rainDetailConnected = false;
+  let cricketsBuffer = null;
   let cricketsSource = null;
+  let cricketsStarted = false;
+  let cricketsConnected = false;
+  let cricketsStopTimer = null;
   let cricketsFilter = null;
   let cricketsGain = null;
+  let fireBuffer = null;
   let fireSource = null;
+  let fireStarted = false;
+  let fireConnected = false;
+  let fireStopTimer = null;
   let fireFilter = null;
   let fireGain = null;
+  let lastAmbientApplied = null;
+  let mediaSessionReady = false;
+  let lastMediaSessionKey = "";
   let catArrayBuffers = [];
   let catAudioBuffers = [];
   let catBytesPromise = null;
@@ -1506,11 +1528,300 @@
     programGain.gain.linearRampToValueAtTime(target, now + dur);
   }
 
+  function safeDisconnect(node, target) {
+    if (!node || typeof node.disconnect !== "function") return;
+    try {
+      if (target !== undefined) {
+        node.disconnect(target);
+      } else {
+        node.disconnect();
+      }
+    } catch {
+      // Abaikan bila koneksi sudah terputus
+    }
+  }
+
+  function clearReverbDisconnectTimer() {
+    if (reverbDisconnectTimer !== null) {
+      clearTimeout(reverbDisconnectTimer);
+      reverbDisconnectTimer = null;
+    }
+  }
+
+  function connectReverbTail() {
+    clearReverbDisconnectTimer();
+    if (!audioCtx || reverbConnected || !volumeGain || !reverbSendGain || !reverbWetGain) return;
+    try {
+      volumeGain.connect(reverbSendGain);
+      if (echoFeedbackNode && echoDelayNode) {
+        echoFeedbackNode.connect(echoDelayNode);
+      }
+      reverbWetGain.connect(audioCtx.destination);
+      reverbConnected = true;
+    } catch {
+      // Abaikan kegagalan koneksi
+    }
+  }
+
+  function disconnectReverbTail() {
+    clearReverbDisconnectTimer();
+    if (!reverbConnected) return;
+    safeDisconnect(volumeGain, reverbSendGain);
+    if (echoFeedbackNode && echoDelayNode) {
+      safeDisconnect(echoFeedbackNode, echoDelayNode);
+    }
+    if (audioCtx) {
+      safeDisconnect(reverbWetGain, audioCtx.destination);
+    }
+    reverbConnected = false;
+  }
+
+  function createNoiseBuffer(context) {
+    const sr = context.sampleRate || 48000;
+    const durationSec = 3.0;
+    const len = Math.floor(sr * durationSec);
+    const fadeSamples = Math.min(Math.floor(sr * 0.08), Math.floor(len * 0.15));
+    const total = len + fadeSamples;
+    const raw = new Float32Array(total);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < total; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.95 * b2 + white * 0.048;
+      raw[i] = clamp((b0 + b1 + b2 + white * 0.018) * 1.4, -1, 1);
+    }
+    // Circular overlap-add crossfade agar loop 3 detik bebas klik dan tidak meredup
+    const buf = context.createBuffer(1, len, sr);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = raw[i];
+    }
+    for (let i = 0; i < fadeSamples; i++) {
+      const frac = 0.5 - 0.5 * Math.cos((Math.PI * i) / fadeSamples);
+      data[i] = raw[i] * frac + raw[len + i] * (1 - frac);
+    }
+    return buf;
+  }
+
+  function ensureNoiseBedRunning() {
+    if (!audioCtx || !noiseBuffer) return;
+    if (noiseStopTimer !== null) {
+      clearTimeout(noiseStopTimer);
+      noiseStopTimer = null;
+    }
+    if (noiseStarted) return;
+    if (!noiseSource) {
+      noiseSource = audioCtx.createBufferSource();
+      noiseSource.buffer = noiseBuffer;
+      noiseSource.loop = true;
+      if (rainFilter) noiseSource.connect(rainFilter);
+      if (windFilter) noiseSource.connect(windFilter);
+      if (rainDetailFilter) noiseSource.connect(rainDetailFilter);
+    }
+    try {
+      noiseSource.start();
+      noiseStarted = true;
+    } catch {
+      noiseSource = audioCtx.createBufferSource();
+      noiseSource.buffer = noiseBuffer;
+      noiseSource.loop = true;
+      if (rainFilter) noiseSource.connect(rainFilter);
+      if (windFilter) noiseSource.connect(windFilter);
+      if (rainDetailFilter) noiseSource.connect(rainDetailFilter);
+      noiseSource.start();
+      noiseStarted = true;
+    }
+  }
+
+  function stopNoiseBedNow() {
+    if (noiseStopTimer !== null) {
+      clearTimeout(noiseStopTimer);
+      noiseStopTimer = null;
+    }
+    if (rainConnected && rainGain && programGain) {
+      safeDisconnect(rainGain, programGain);
+      rainConnected = false;
+    }
+    if (rainDetailConnected && rainDetailGain && programGain) {
+      safeDisconnect(rainDetailGain, programGain);
+      rainDetailConnected = false;
+    }
+    if (windConnected && windGain && programGain) {
+      safeDisconnect(windGain, programGain);
+      windConnected = false;
+    }
+    if (noiseStarted && noiseSource) {
+      try {
+        noiseSource.stop();
+      } catch {
+        // Sumber sudah berhenti
+      }
+      safeDisconnect(noiseSource);
+      noiseSource = null;
+      noiseStarted = false;
+    }
+  }
+
+  function scheduleNoiseBedStop() {
+    if (!noiseStarted || noiseStopTimer !== null) return;
+    noiseStopTimer = setTimeout(() => {
+      noiseStopTimer = null;
+      const eff = getEffectiveAmbientLevels(activeScene);
+      const rainNeed = soundEnabled && (eff.rainAuto ? eff.rain > 0.03 : eff.rain > 0.005);
+      const windNeed = soundEnabled && (eff.windAuto ? true : eff.wind > 0.005);
+      if (!rainNeed && !windNeed) {
+        stopNoiseBedNow();
+      }
+    }, 950);
+  }
+
+  function ensureCricketsBedRunning() {
+    if (!audioCtx || !cricketsBuffer || !cricketsFilter || !cricketsGain || !programGain) return;
+    if (cricketsStopTimer !== null) {
+      clearTimeout(cricketsStopTimer);
+      cricketsStopTimer = null;
+    }
+    if (!cricketsConnected) {
+      cricketsGain.connect(programGain);
+      cricketsConnected = true;
+    }
+    if (cricketsStarted) return;
+    if (!cricketsSource) {
+      cricketsSource = audioCtx.createBufferSource();
+      cricketsSource.buffer = cricketsBuffer;
+      cricketsSource.loop = true;
+      cricketsSource.connect(cricketsFilter);
+    }
+    try {
+      cricketsSource.start();
+      cricketsStarted = true;
+    } catch {
+      cricketsSource = audioCtx.createBufferSource();
+      cricketsSource.buffer = cricketsBuffer;
+      cricketsSource.loop = true;
+      cricketsSource.connect(cricketsFilter);
+      cricketsSource.start();
+      cricketsStarted = true;
+    }
+  }
+
+  function stopCricketsBedNow() {
+    if (cricketsStopTimer !== null) {
+      clearTimeout(cricketsStopTimer);
+      cricketsStopTimer = null;
+    }
+    if (cricketsConnected && cricketsGain && programGain) {
+      safeDisconnect(cricketsGain, programGain);
+      cricketsConnected = false;
+    }
+    if (cricketsStarted && cricketsSource) {
+      try {
+        cricketsSource.stop();
+      } catch {
+        // Sumber sudah berhenti
+      }
+      safeDisconnect(cricketsSource);
+      cricketsSource = null;
+      cricketsStarted = false;
+    }
+  }
+
+  function scheduleCricketsBedStop() {
+    if (!cricketsStarted && !cricketsConnected) return;
+    if (cricketsStopTimer !== null) return;
+    cricketsStopTimer = setTimeout(() => {
+      cricketsStopTimer = null;
+      const eff = getEffectiveAmbientLevels(activeScene);
+      if (!soundEnabled || eff.crickets <= 0.005) {
+        stopCricketsBedNow();
+      }
+    }, 950);
+  }
+
+  function ensureFireBedRunning() {
+    if (!audioCtx || !fireBuffer || !fireFilter || !fireGain || !programGain) return;
+    if (fireStopTimer !== null) {
+      clearTimeout(fireStopTimer);
+      fireStopTimer = null;
+    }
+    if (!fireConnected) {
+      fireGain.connect(programGain);
+      fireConnected = true;
+    }
+    if (fireStarted) return;
+    if (!fireSource) {
+      fireSource = audioCtx.createBufferSource();
+      fireSource.buffer = fireBuffer;
+      fireSource.loop = true;
+      fireSource.connect(fireFilter);
+    }
+    try {
+      fireSource.start();
+      fireStarted = true;
+    } catch {
+      fireSource = audioCtx.createBufferSource();
+      fireSource.buffer = fireBuffer;
+      fireSource.loop = true;
+      fireSource.connect(fireFilter);
+      fireSource.start();
+      fireStarted = true;
+    }
+  }
+
+  function stopFireBedNow() {
+    if (fireStopTimer !== null) {
+      clearTimeout(fireStopTimer);
+      fireStopTimer = null;
+    }
+    if (fireConnected && fireGain && programGain) {
+      safeDisconnect(fireGain, programGain);
+      fireConnected = false;
+    }
+    if (fireStarted && fireSource) {
+      try {
+        fireSource.stop();
+      } catch {
+        // Sumber sudah berhenti
+      }
+      safeDisconnect(fireSource);
+      fireSource = null;
+      fireStarted = false;
+    }
+  }
+
+  function scheduleFireBedStop() {
+    if (!fireStarted && !fireConnected) return;
+    if (fireStopTimer !== null) return;
+    fireStopTimer = setTimeout(() => {
+      fireStopTimer = null;
+      const eff = getEffectiveAmbientLevels(activeScene);
+      if (!soundEnabled || eff.fire <= 0.005) {
+        stopFireBedNow();
+      }
+    }, 950);
+  }
+
+  function stopAllAmbientBedsNow() {
+    stopNoiseBedNow();
+    stopCricketsBedNow();
+    stopFireBedNow();
+    lastAmbientApplied = null;
+  }
+
   function ensureAudio() {
     if (!audioCtx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return null;
-      audioCtx = new Ctx();
+      // Gunakan latencyHint "playback" agar browser HP mengalokasikan buffer audio besar
+      // sehingga tahan CPU throttling saat mode background/layar mati
+      try {
+        audioCtx = new Ctx({ latencyHint: "playback" });
+      } catch {
+        audioCtx = new Ctx();
+      }
 
       programGain = audioCtx.createGain();
       programGain.gain.value = pomo.awaitingConfirm ? POMO_DUCK_FACTOR : 1.0;
@@ -1530,15 +1841,15 @@
       const convolverMix = audioCtx.createGain();
       convolverMix.gain.value = 0.72;
 
-      const echoDelay = audioCtx.createDelay(1.0);
-      echoDelay.delayTime.value = 0.26;
+      echoDelayNode = audioCtx.createDelay(1.0);
+      echoDelayNode.delayTime.value = 0.26;
 
-      const echoFilter = audioCtx.createBiquadFilter();
-      echoFilter.type = "lowpass";
-      echoFilter.frequency.value = 1450;
+      echoFilterNode = audioCtx.createBiquadFilter();
+      echoFilterNode.type = "lowpass";
+      echoFilterNode.frequency.value = 1450;
 
-      const echoFeedback = audioCtx.createGain();
-      echoFeedback.gain.value = 0.42;
+      echoFeedbackNode = audioCtx.createGain();
+      echoFeedbackNode.gain.value = 0.42;
 
       const echoMix = audioCtx.createGain();
       echoMix.gain.value = 0.34;
@@ -1554,19 +1865,18 @@
       volumeGain.connect(dryGateGain);
       dryGateGain.connect(audioCtx.destination);
 
-      volumeGain.connect(reverbSendGain);
+      // Rangkai internal reverb/echo, tetapi JANGAN sambungkan ke volumeGain/destination saat idle
+      // agar ConvolverNode stereo 2.8 detik tidak membebani CPU HP saat pemutaran normal & background
       reverbSendGain.connect(reverbConvolver);
       reverbConvolver.connect(convolverMix);
       convolverMix.connect(reverbWetGain);
 
-      reverbSendGain.connect(echoDelay);
-      echoDelay.connect(echoFilter);
-      echoFilter.connect(echoFeedback);
-      echoFeedback.connect(echoDelay);
-      echoFilter.connect(echoMix);
+      reverbSendGain.connect(echoDelayNode);
+      echoDelayNode.connect(echoFilterNode);
+      echoFilterNode.connect(echoFeedbackNode);
+      echoFilterNode.connect(echoMix);
       echoMix.connect(reverbWetGain);
-
-      reverbWetGain.connect(audioCtx.destination);
+      reverbConnected = false;
 
       musicMasterGain = audioCtx.createGain();
       musicMasterGain.gain.value = 1.0;
@@ -1575,23 +1885,10 @@
       attachDeckToAudio(deckA);
       attachDeckToAudio(deckB);
 
-      // Bed suara hujan & angin berbasis pink/brown noise
-      const len = audioCtx.sampleRate * 3;
-      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
-      const data = buf.getChannelData(0);
-      let b0 = 0;
-      let b1 = 0;
-      let b2 = 0;
-      for (let i = 0; i < len; i++) {
-        const white = Math.random() * 2 - 1;
-        b0 = 0.997 * b0 + white * 0.029;
-        b1 = 0.985 * b1 + white * 0.032;
-        b2 = 0.95 * b2 + white * 0.048;
-        data[i] = (b0 + b1 + b2 + white * 0.018) * 1.4;
-      }
-
+      // Siapkan buffer hujan & angin seamless loop (baru diputar on-demand saat kanal > 0%)
+      noiseBuffer = createNoiseBuffer(audioCtx);
       noiseSource = audioCtx.createBufferSource();
-      noiseSource.buffer = buf;
+      noiseSource.buffer = noiseBuffer;
       noiseSource.loop = true;
 
       rainFilter = audioCtx.createBiquadFilter();
@@ -1609,9 +1906,6 @@
       windGain = audioCtx.createGain();
       windGain.gain.value = 0;
 
-      noiseSource.connect(rainFilter).connect(rainGain).connect(programGain);
-      noiseSource.connect(windFilter).connect(windGain).connect(programGain);
-
       // Lapisan detail rintik hujan lembut untuk tekstur hujan manual & live
       rainDetailFilter = audioCtx.createBiquadFilter();
       rainDetailFilter.type = "bandpass";
@@ -1620,12 +1914,19 @@
 
       rainDetailGain = audioCtx.createGain();
       rainDetailGain.gain.value = 0;
-      noiseSource.connect(rainDetailFilter).connect(rainDetailGain).connect(programGain);
-      noiseSource.start();
 
-      // Sintesis Jangkrik Malam (seamless loop, 0 KB aset eksternal)
+      noiseSource.connect(rainFilter).connect(rainGain);
+      noiseSource.connect(windFilter).connect(windGain);
+      noiseSource.connect(rainDetailFilter).connect(rainDetailGain);
+      noiseStarted = false;
+      rainConnected = false;
+      windConnected = false;
+      rainDetailConnected = false;
+
+      // Sintesis Jangkrik Malam (on-demand: baru start & tersambung saat slider > 0%)
+      cricketsBuffer = createCricketsBuffer(audioCtx);
       cricketsSource = audioCtx.createBufferSource();
-      cricketsSource.buffer = createCricketsBuffer(audioCtx);
+      cricketsSource.buffer = cricketsBuffer;
       cricketsSource.loop = true;
 
       cricketsFilter = audioCtx.createBiquadFilter();
@@ -1635,12 +1936,14 @@
 
       cricketsGain = audioCtx.createGain();
       cricketsGain.gain.value = 0;
-      cricketsSource.connect(cricketsFilter).connect(cricketsGain).connect(programGain);
-      cricketsSource.start();
+      cricketsSource.connect(cricketsFilter).connect(cricketsGain);
+      cricketsStarted = false;
+      cricketsConnected = false;
 
-      // Sintesis Api Unggun Hangat (flame rumble + soft wood crackle)
+      // Sintesis Api Unggun Hangat (on-demand: baru start & tersambung saat slider > 0%)
+      fireBuffer = createFireBuffer(audioCtx);
       fireSource = audioCtx.createBufferSource();
-      fireSource.buffer = createFireBuffer(audioCtx);
+      fireSource.buffer = fireBuffer;
       fireSource.loop = true;
 
       fireFilter = audioCtx.createBiquadFilter();
@@ -1649,8 +1952,9 @@
 
       fireGain = audioCtx.createGain();
       fireGain.gain.value = 0;
-      fireSource.connect(fireFilter).connect(fireGain).connect(programGain);
-      fireSource.start();
+      fireSource.connect(fireFilter).connect(fireGain);
+      fireStarted = false;
+      fireConnected = false;
 
       if (soundEnabled && audioCtx.state === "running") {
         fadeParamDownToUp(dryGateGain.gain, 1.0, 1.4);
@@ -1660,7 +1964,7 @@
       if (typeof audioCtx.addEventListener === "function") {
         audioCtx.addEventListener("statechange", () => {
           if (audioCtx && audioCtx.state === "running" && soundEnabled) {
-            syncAudioAmbience();
+            syncAudioAmbience(true);
             syncMusicSchedule(false);
             ensureAudibleActiveDeck();
             maybeFinishAudioUnlock();
@@ -1669,12 +1973,12 @@
       }
     }
 
-    if (audioCtx.state === "suspended" && soundEnabled) {
+    if (audioCtx.state !== "running" && soundEnabled && typeof audioCtx.resume === "function") {
       audioCtx
         .resume()
         .then(() => {
           if (!soundEnabled) return;
-          syncAudioAmbience();
+          syncAudioAmbience(true);
           syncMusicSchedule(false);
           ensureAudibleActiveDeck();
           maybeFinishAudioUnlock();
@@ -1910,13 +2214,14 @@
     if (reducedMotion) renderFrame(0);
   }
 
-  function syncAudioAmbience() {
-    if (!audioCtx || !rainGain || !windGain) return;
+  function syncAudioAmbience(force = false) {
+    if (!audioCtx || !rainGain || !windGain || !programGain) return;
     const now = audioCtx.currentTime;
     const s = activeScene;
     if (!soundEnabled || !s) return;
 
     const eff = getEffectiveAmbientLevels(s);
+    const prev = force ? null : lastAmbientApplied;
 
     const rainTarget = eff.rainAuto
       ? eff.rain > 0.03
@@ -1926,35 +2231,97 @@
         ? 0.02 + Math.pow(eff.rain, 1.2) * 0.23
         : 0;
     const rainCutoff = 700 + eff.rain * 2200;
-    rainGain.gain.setTargetAtTime(rainTarget, now, 0.25);
-    rainFilter.frequency.setTargetAtTime(rainCutoff, now, 0.25);
+    const detailTarget = rainTarget > 0 ? rainTarget * 0.22 : 0;
 
-    if (rainDetailGain) {
-      const detailTarget = rainTarget > 0 ? rainTarget * 0.22 : 0;
-      rainDetailGain.gain.setTargetAtTime(detailTarget, now, 0.25);
-    }
-
-    const windSway = Math.sin(sceneClockSec * 0.42) * 28;
+    // Di background (document.hidden), bekukan sway sinus agar tidak memompa AudioParam berulang
+    const windSway = document.hidden ? 0 : Math.sin(sceneClockSec * 0.42) * 28;
     const windTarget = eff.windAuto
       ? 0.012 + eff.wind * 0.048
       : eff.wind > 0.005
         ? Math.pow(eff.wind, 1.25) * 0.13
         : 0;
     const windFreq = clamp(260 + eff.wind * 380 + windSway, 180, 780);
-    windGain.gain.setTargetAtTime(windTarget, now, 0.3);
-    windFilter.frequency.setTargetAtTime(windFreq, now, 0.3);
 
+    const cricketsTarget = eff.crickets > 0.005 ? Math.pow(eff.crickets, 1.28) * 0.16 : 0;
+    const fireTarget = eff.fire > 0.005 ? Math.pow(eff.fire, 1.2) * 0.27 : 0;
+    const fireCutoff = 1350 + eff.fire * 1350;
+
+    // Kanal Hujan & Angin (berbagi 1 noiseSource on-demand)
+    const needRain = rainTarget > 0.0005;
+    const needWind = windTarget > 0.0005;
+    if (needRain || needWind) {
+      ensureNoiseBedRunning();
+      if (needRain) {
+        if (!rainConnected) {
+          rainGain.connect(programGain);
+          rainConnected = true;
+        }
+        if (rainDetailGain && !rainDetailConnected) {
+          rainDetailGain.connect(programGain);
+          rainDetailConnected = true;
+        }
+      }
+      if (needWind && !windConnected) {
+        windGain.connect(programGain);
+        windConnected = true;
+      }
+    } else {
+      scheduleNoiseBedStop();
+    }
+
+    if (!prev || Math.abs(prev.rainTarget - rainTarget) > 0.0008) {
+      rainGain.gain.setTargetAtTime(rainTarget, now, 0.25);
+      if (rainDetailGain) {
+        rainDetailGain.gain.setTargetAtTime(detailTarget, now, 0.25);
+      }
+    }
+    if (needRain && (!prev || Math.abs(prev.rainCutoff - rainCutoff) > 2.5)) {
+      rainFilter.frequency.setTargetAtTime(rainCutoff, now, 0.25);
+    }
+
+    if (!prev || Math.abs(prev.windTarget - windTarget) > 0.0008) {
+      windGain.gain.setTargetAtTime(windTarget, now, 0.3);
+    }
+    if (needWind && (!prev || Math.abs(prev.windFreq - windFreq) > 2.5)) {
+      windFilter.frequency.setTargetAtTime(windFreq, now, 0.3);
+    }
+
+    // Kanal Jangkrik Malam (on-demand: 0% CPU saat mati)
     if (cricketsGain) {
-      const cricketsTarget = eff.crickets > 0.005 ? Math.pow(eff.crickets, 1.28) * 0.16 : 0;
-      cricketsGain.gain.setTargetAtTime(cricketsTarget, now, 0.28);
+      if (cricketsTarget > 0.0005) {
+        ensureCricketsBedRunning();
+      } else {
+        scheduleCricketsBedStop();
+      }
+      if (!prev || Math.abs(prev.cricketsTarget - cricketsTarget) > 0.0008) {
+        cricketsGain.gain.setTargetAtTime(cricketsTarget, now, 0.28);
+      }
     }
 
+    // Kanal Api Unggun (on-demand: 0% CPU saat mati)
     if (fireGain && fireFilter) {
-      const fireTarget = eff.fire > 0.005 ? Math.pow(eff.fire, 1.2) * 0.27 : 0;
-      const fireCutoff = 1350 + eff.fire * 1350;
-      fireGain.gain.setTargetAtTime(fireTarget, now, 0.25);
-      fireFilter.frequency.setTargetAtTime(fireCutoff, now, 0.25);
+      if (fireTarget > 0.0005) {
+        ensureFireBedRunning();
+      } else {
+        scheduleFireBedStop();
+      }
+      if (!prev || Math.abs(prev.fireTarget - fireTarget) > 0.0008) {
+        fireGain.gain.setTargetAtTime(fireTarget, now, 0.25);
+      }
+      if (fireTarget > 0.0005 && (!prev || Math.abs(prev.fireCutoff - fireCutoff) > 2.5)) {
+        fireFilter.frequency.setTargetAtTime(fireCutoff, now, 0.25);
+      }
     }
+
+    lastAmbientApplied = {
+      rainTarget,
+      rainCutoff,
+      windTarget,
+      windFreq,
+      cricketsTarget,
+      fireTarget,
+      fireCutoff,
+    };
   }
 
   function isDataSaverEnabled() {
@@ -2205,6 +2572,78 @@
     return trackById.get(trackId) || null;
   }
 
+  function initMediaSession() {
+    if (mediaSessionReady) return;
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator) || !navigator.mediaSession) {
+      return;
+    }
+    mediaSessionReady = true;
+    const ms = navigator.mediaSession;
+    const trySetHandler = (action, handler) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Browser tidak mendukung aksi ini
+      }
+    };
+    trySetHandler("play", () => {
+      if (!soundEnabled) setSoundEnabled(true);
+      else if (audioCtx && audioCtx.state !== "running") audioCtx.resume().catch(() => {});
+    });
+    trySetHandler("pause", () => {
+      if (soundEnabled) setSoundEnabled(false);
+    });
+    trySetHandler("stop", () => {
+      if (soundEnabled) setSoundEnabled(false);
+    });
+  }
+
+  function syncMediaSessionState() {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator) || !navigator.mediaSession) {
+      return;
+    }
+    initMediaSession();
+    try {
+      navigator.mediaSession.playbackState = soundEnabled ? "playing" : "paused";
+    } catch {
+      // Abaikan bila browser membatasi playbackState
+    }
+  }
+
+  function updateMediaSessionMetadata(rawTitle, artistHint = "") {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator) || !navigator.mediaSession) {
+      return;
+    }
+    initMediaSession();
+    const clean = String(rawTitle || "").trim();
+    if (!clean) return;
+    let title = clean;
+    let artist = String(artistHint || "").trim();
+    if (!artist) {
+      const parts = clean.split(/\s+[\u2014\u2013-]\s+/);
+      if (parts.length >= 2) {
+        title = parts[0].trim();
+        artist = parts.slice(1).join(" - ").trim();
+      } else {
+        artist = "Piscok";
+      }
+    }
+    const key = `${title}|${artist}`;
+    if (key !== lastMediaSessionKey && typeof MediaMetadata === "function") {
+      lastMediaSessionKey = key;
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title,
+          artist,
+          album: "Piscok Live Scene",
+        });
+      } catch {
+        // Abaikan bila MediaMetadata tidak didukung
+      }
+    }
+    syncMediaSessionState();
+  }
+
   function updateNowPlayingUI(fallbackTrack = null) {
     if (ytState.active && ytState.track) {
       if (nowPlayingText) {
@@ -2213,6 +2652,7 @@
       if (nowPlayingLine) {
         nowPlayingLine.hidden = !soundEnabled;
       }
+      updateMediaSessionMetadata(ytState.track.title, ytState.track.channel || "YouTube");
       return;
     }
     const playingTrack =
@@ -2225,6 +2665,9 @@
     }
     if (nowPlayingLine) {
       nowPlayingLine.hidden = !soundEnabled || !displayTrack;
+    }
+    if (displayTrack) {
+      updateMediaSessionMetadata(displayTrack.title);
     }
   }
 
@@ -2360,7 +2803,9 @@
       syncMusicOverrideUI();
     }
     clearLoopGap();
-    const upcomingMood = selectScheduledMood(activeScene || computeActiveSnapshot());
+    const snapNow = document.hidden ? computeActiveSnapshot() : activeScene || computeActiveSnapshot();
+    activeScene = snapNow;
+    const upcomingMood = selectScheduledMood(snapNow);
     const upcoming = reserveNextTrackForMood(upcomingMood, lastPlayedTrackId);
     if (!upcoming) return;
 
@@ -2377,7 +2822,9 @@
       pendingLoopMood = null;
       pendingLoopTrackId = null;
       if (!soundEnabled || ytState.active) return;
-      const finalMood = selectScheduledMood(activeScene || computeActiveSnapshot());
+      const finalSnap = document.hidden ? computeActiveSnapshot() : activeScene || computeActiveSnapshot();
+      activeScene = finalSnap;
+      const finalMood = selectScheduledMood(finalSnap);
       const nextTrack = consumeNextTrackForMood(finalMood, lastPlayedTrackId);
       if (!nextTrack) return;
       activeDeck = activeDeck === deckA ? deckB : deckA;
@@ -2517,7 +2964,9 @@
         const standby = activeDeck === deckA ? deckB : deckA;
         if (standby.el.paused && !standby.pauseTimer) {
           activeDeck.prefetchedNext = true;
-          const upcomingMood = selectScheduledMood(activeScene || computeActiveSnapshot());
+          const snapNow = document.hidden ? computeActiveSnapshot() : activeScene || computeActiveSnapshot();
+          activeScene = snapNow;
+          const upcomingMood = selectScheduledMood(snapNow);
           const upcoming = reserveNextTrackForMood(upcomingMood, activeDeck.trackId);
           if (upcoming) {
             primeTrackBuffer(standby, upcoming);
@@ -2940,6 +3389,7 @@
     if (targetEnabled === soundEnabled) return;
 
     clearMutePauseTimer();
+    clearReverbDisconnectTimer();
 
     if (targetEnabled) {
       if (userVolume <= 0) {
@@ -2954,10 +3404,16 @@
         reverbSendGain.gain.cancelScheduledValues(now);
         reverbSendGain.gain.setValueAtTime(curSend, now);
         reverbSendGain.gain.linearRampToValueAtTime(0.0001, now + 0.08);
+        if (reverbConnected) {
+          reverbDisconnectTimer = setTimeout(() => {
+            reverbDisconnectTimer = null;
+            if (soundEnabled) disconnectReverbTail();
+          }, 220);
+        }
       }
 
       applyUserVolume(true);
-      syncAudioAmbience();
+      syncAudioAmbience(true);
 
       if (audioCtx && dryGateGain) {
         fadeParamDownToUp(dryGateGain.gain, 1.0, 2.2);
@@ -2990,6 +3446,8 @@
       }
 
       if (audioCtx && dryGateGain && reverbSendGain) {
+        // Sambungkan cabang reverb/echo hanya selama transisi ON -> OFF
+        connectReverbTail();
         const now = audioCtx.currentTime;
         const curDry = clamp(dryGateGain.gain.value, 0.0001, 1.0);
         const curSend = clamp(reverbSendGain.gain.value, 0.0001, 1.0);
@@ -3017,17 +3475,27 @@
           if (!soundEnabled) {
             pauseDeckPreservingPosition(deckA);
             pauseDeckPreservingPosition(deckB);
+            stopAllAmbientBedsNow();
           }
         }, 740);
+
+        reverbDisconnectTimer = setTimeout(() => {
+          reverbDisconnectTimer = null;
+          if (!soundEnabled) {
+            disconnectReverbTail();
+          }
+        }, 3400);
       } else {
         pauseDeckPreservingPosition(deckA);
         pauseDeckPreservingPosition(deckB);
+        stopAllAmbientBedsNow();
       }
 
       if (nowPlayingLine) nowPlayingLine.hidden = true;
     }
 
     updateSoundUI();
+    syncMediaSessionState();
     announce(soundEnabled ? "Suara dan musik dilanjutkan halus" : "Suara dimatikan dengan gema halus");
   }
 
@@ -5625,10 +6093,18 @@
 
   document.addEventListener("visibilitychange", () => {
     // Jangan suspensi AudioContext saat pindah tab agar musik & Pomodoro terus berjalan
-    if (!document.hidden && soundEnabled && audioCtx && audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
+    if (!document.hidden) {
+      if (soundEnabled && audioCtx && audioCtx.state !== "running" && typeof audioCtx.resume === "function") {
+        audioCtx.resume().catch(() => {});
+      }
+      if (env.isLiveTime) {
+        syncEnvironmentUI();
+      }
+      syncAudioAmbience(true);
+    } else {
+      // Bekukan modulasi parameter ambient sekali saat masuk background agar 0 churn di CPU HP
+      syncAudioAmbience(true);
     }
-    syncAudioAmbience();
     syncAnimationLoop();
   });
 
@@ -5684,10 +6160,10 @@
   setInterval(tickPomodoro, 250);
 
   setInterval(() => {
-    if (env.isLiveTime) syncEnvironmentUI();
+    if (env.isLiveTime && !document.hidden) syncEnvironmentUI();
   }, 1000);
 
   setInterval(() => {
-    refreshAllLocationsWeather();
+    if (!document.hidden) refreshAllLocationsWeather();
   }, WEATHER_REFRESH_MS);
 })();
